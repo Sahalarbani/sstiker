@@ -106,12 +106,14 @@ object ImageOps {
      * - Semua exception ditangkap dan dikembalikan sebagai sebab spesifik,
      *   dicatat ke log debug tanpa nama file/isi gambar.
      */
+    fun mimeOf(context: Context, uri: Uri): String? = try {
+        context.contentResolver.getType(uri)
+    } catch (e: Exception) {
+        null
+    }
+
     fun decodeUriResult(context: Context, uri: Uri, maxSide: Int = 1024): DecodeResult {
-        val mime = try {
-            context.contentResolver.getType(uri)
-        } catch (e: Exception) {
-            null
-        }
+        val mime = mimeOf(context, uri)
         val bytes: ByteArray = try {
             readUriBytes(context, uri)
         } catch (e: TooLargeException) {
@@ -128,6 +130,13 @@ object ImageOps {
             DebugLog.log(context, "import", "gagal baca mime=$mime sebab=oom")
             return DecodeResult.Failure(DecodeErrorKind.MEMORI_PENUH, mime)
         }
+        return decodeBytesResult(context, bytes, mime, maxSide)
+    }
+
+    /** Decode gambar statis dari bytes yang sudah dibaca sekali. */
+    fun decodeBytesResult(
+        context: Context, bytes: ByteArray, mime: String?, maxSide: Int = 1024,
+    ): DecodeResult {
         if (bytes.isEmpty()) {
             DebugLog.log(context, "import", "gagal mime=$mime ukuran=0 sebab=file_rusak")
             return DecodeResult.Failure(DecodeErrorKind.FILE_RUSAK, mime)
@@ -216,9 +225,10 @@ object ImageOps {
     fun decodeUri(context: Context, uri: Uri, maxSide: Int = 1024): Bitmap? =
         (decodeUriResult(context, uri, maxSide) as? DecodeResult.Success)?.bitmap
 
-    private class TooLargeException : IOException("terlalu besar")
+    class TooLargeException : IOException("terlalu besar")
 
-    private fun readUriBytes(context: Context, uri: Uri): ByteArray {
+    /** Baca bytes Uri sekali dengan batas [MAX_IMPORT_BYTES]. */
+    fun readUriBytes(context: Context, uri: Uri): ByteArray {
         val input = context.contentResolver.openInputStream(uri)
             ?: throw FileNotFoundException("stream null")
         input.use {
@@ -307,6 +317,40 @@ object ImageOps {
             paint,
         )
         return out
+    }
+
+    /** Bitmap 512x512, [src] menutupi penuh (cover, tengah dipotong). */
+    fun fitToStickerCover(src: Bitmap): Bitmap {
+        val out = Bitmap.createBitmap(WaSpec.STICKER_PX, WaSpec.STICKER_PX, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val scale = maxOf(
+            WaSpec.STICKER_PX.toFloat() / src.width,
+            WaSpec.STICKER_PX.toFloat() / src.height,
+        )
+        val dw = src.width * scale
+        val dh = src.height * scale
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(
+            src, null,
+            android.graphics.RectF(
+                (WaSpec.STICKER_PX - dw) / 2f, (WaSpec.STICKER_PX - dh) / 2f,
+                (WaSpec.STICKER_PX + dw) / 2f, (WaSpec.STICKER_PX + dh) / 2f,
+            ),
+            paint,
+        )
+        return out
+    }
+
+    /** Encode satu frame 512x512 jadi WebP statis lossy (untuk mux animasi). */
+    fun encodeStaticWebpBytes(bitmap512: Bitmap, quality: Int): ByteArray? {
+        val format = if (Build.VERSION.SDK_INT >= 30) {
+            Bitmap.CompressFormat.WEBP_LOSSY
+        } else {
+            @Suppress("DEPRECATION") Bitmap.CompressFormat.WEBP
+        }
+        val bos = ByteArrayOutputStream()
+        if (!bitmap512.compress(format, quality, bos)) return null
+        return bos.toByteArray().takeIf { it.isNotEmpty() }
     }
 
     data class ExportResult(val bytes: ByteArray, val quality: Int)

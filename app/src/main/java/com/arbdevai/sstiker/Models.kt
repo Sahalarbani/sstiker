@@ -9,6 +9,9 @@ import java.util.UUID
 object WaSpec {
     const val STICKER_PX = 512
     const val STICKER_MAX_BYTES = 100 * 1024
+    const val ANIM_MAX_BYTES = 500 * 1024
+    const val ANIM_MAX_MS = 10_000
+    const val ANIM_MIN_FRAME_MS = 8
     const val TRAY_PX = 96
     const val TRAY_MAX_BYTES = 50 * 1024
     const val PACK_MIN = 3
@@ -30,6 +33,9 @@ data class StickerItem(
     val soundFileName: String? = null,
     val soundSizeBytes: Long = 0,
     val soundDurationMs: Long = 0,
+    val animated: Boolean = false,
+    val frameCount: Int = 0,
+    val durationMs: Int = 0,
 )
 
 data class StickerPack(
@@ -41,6 +47,7 @@ data class StickerPack(
     var trayAuto: Boolean = true,
     val stickers: MutableList<StickerItem> = mutableListOf(),
     val createdAt: Long = System.currentTimeMillis(),
+    var animated: Boolean = false,
 )
 
 fun newId(): String = UUID.randomUUID().toString().replace("-", "").take(16)
@@ -60,6 +67,33 @@ fun validatePackForWhatsApp(name: String, publisher: String, stickerCount: Int):
         return "Paket baru berisi $stickerCount stiker. WhatsApp mewajibkan minimal ${WaSpec.PACK_MIN} stiker per paket."
     if (stickerCount > WaSpec.PACK_MAX)
         return "Paket berisi $stickerCount stiker. WhatsApp membatasi maksimal ${WaSpec.PACK_MAX} stiker per paket."
+    return null
+}
+
+/** Batas ukuran file stiker menurut jenis paket. */
+fun stickerSizeLimit(animated: Boolean): Int =
+    if (animated) WaSpec.ANIM_MAX_BYTES else WaSpec.STICKER_MAX_BYTES
+
+/**
+ * Validasi isi paket animasi/statis sebelum tambah ke WhatsApp:
+ * homogen (tidak campur), ukuran per file, durasi animasi. Null = lolos.
+ * [fileSizes] ukuran file aktual per stiker (0/hilang = -1 dari pemanggil).
+ */
+fun validatePackContents(pack: StickerPack, fileSizes: List<Long>): String? {
+    val limit = stickerSizeLimit(pack.animated)
+    for ((i, st) in pack.stickers.withIndex()) {
+        if (st.animated != pack.animated) {
+            return "Paket tercampur stiker statis dan animasi. WhatsApp mewajibkan satu paket satu jenis; pisahkan ke paket lain."
+        }
+        val size = fileSizes.getOrElse(i) { -1L }
+        if (size <= 0) return "Ada file stiker yang hilang. Edit ulang atau hapus stiker itu."
+        if (size > limit) {
+            return "Ada stiker ${formatBytes(size)}, melebihi batas ${formatBytes(limit.toLong())} untuk paket ${if (pack.animated) "animasi" else "statis"}. Edit ulang stiker itu."
+        }
+        if (pack.animated && (st.frameCount < 2 || st.durationMs !in 1..WaSpec.ANIM_MAX_MS)) {
+            return "Ada stiker animasi tidak valid (frame/durasi). Edit ulang stiker itu."
+        }
+    }
     return null
 }
 
@@ -108,6 +142,9 @@ class PackStore(private val filesDir: File) {
                             soundFileName = s.optString("sound").ifBlank { null },
                             soundSizeBytes = s.optLong("soundSize"),
                             soundDurationMs = s.optLong("soundMs"),
+                            animated = s.optBoolean("animated", false),
+                            frameCount = s.optInt("frames", 0),
+                            durationMs = s.optInt("durationMs", 0),
                         )
                     )
                 }
@@ -121,6 +158,7 @@ class PackStore(private val filesDir: File) {
                         trayAuto = o.optBoolean("trayAuto", true),
                         stickers = stickers,
                         createdAt = o.optLong("createdAt"),
+                        animated = o.optBoolean("animated", false),
                     )
                 )
             }
@@ -152,6 +190,9 @@ class PackStore(private val filesDir: File) {
                         .put("sound", s.soundFileName ?: "")
                         .put("soundSize", s.soundSizeBytes)
                         .put("soundMs", s.soundDurationMs)
+                        .put("animated", s.animated)
+                        .put("frames", s.frameCount)
+                        .put("durationMs", s.durationMs)
                 )
             }
             arr.put(
@@ -163,6 +204,7 @@ class PackStore(private val filesDir: File) {
                     .put("tray", p.trayFileName)
                     .put("trayAuto", p.trayAuto)
                     .put("createdAt", p.createdAt)
+                    .put("animated", p.animated)
                     .put("stickers", sArr)
             )
         }

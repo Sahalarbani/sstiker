@@ -67,3 +67,21 @@
   Unit test baru: sample size, EXIF mapping, klasifikasi error decode.
   File contoh JPG/PNG/WebP/GIF + animasi dibuat lokal dan header-nya valid;
   decode Android-nya hanya terbukti lewat tes HP user (batas bukti).
+  CI v1.0.1: run 49150587014 merah (Unresolved toast, urutan fungsi lokal),
+  49150789488 merah (ekspektasi unit test sample size), 49151060310 HIJAU
+  commit 9d3158f, rilis v1.0.1 APK 1.332.474 byte signature sama.
+- 2026-12-14 ANIMASI (laporan user: impor GIF jadi tidak bergerak; log
+  v1.0.1 jpeg/webp statis ok). Akar masalah: <=v1.0.1 GIF/WebP animasi hanya
+  diambil frame pertama (animasi tadinya roadmap). Bagian 1 mesin animasi:
+  GifDecoder GIF89a murni Kotlin (LZW/interlace/disposal/transparansi,
+  fixture PIL terverifikasi + decoder referensi Python lolos sebelum port),
+  WebPAnim parser+mux murni Kotlin TANPA NDK (ANMF dari ALPH+VP8/VP8L hasil
+  encode statis per frame; mux format sama terbukti didecode libwebp via
+  Pillow lokal + langkah verifikasi di CI, alpha utuh, struktur sama dengan
+  animated WebP buatan Pillow; x/y ANMF tersimpan dibagi 2, terverifikasi
+  dari file Pillow sub-rect). AnimEngine: deteksi animasi dari bytes,
+  compositing WebP (rect/blend/dispose), encode loop kualitas->frame-skip
+  <=500KB + verifikasi parse ulang 512/frame/durasi<=10dtk. Model
+  pack.animated + sticker.animated/frames/durationMs kompatibel mundur
+  (data lama = statis), provider animated_sticker_pack, validasi homogen +
+  ukuran per jenis. UI editor animasi menyusul Bagian 2 v1.1.0.

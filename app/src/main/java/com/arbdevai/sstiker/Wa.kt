@@ -102,7 +102,7 @@ class WaStickerProvider : ContentProvider() {
                     "", "", "", "", "", "",
                     p.imageDataVersion.toString(),
                     0,
-                    0,
+                    if (p.animated) 1 else 0,
                 )
             )
         }
