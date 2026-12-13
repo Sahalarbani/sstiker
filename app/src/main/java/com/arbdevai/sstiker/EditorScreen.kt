@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -51,17 +52,13 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Undo
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -86,7 +83,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -275,16 +272,27 @@ fun EditorScreen(
     }
 
     Column(
-        Modifier.fillMaxSize().background(Tok.Bg).padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        Modifier.fillMaxSize().background(Tok.Bg)
+            .padding(horizontal = Tok.Margin, vertical = Tok.Space12),
+        verticalArrangement = Arrangement.spacedBy(Tok.Gap),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.Filled.ArrowBack, contentDescription = "Kembali", tint = Tok.Text)
-            }
-            Text(title, style = MaterialTheme.typography.titleMedium, color = Tok.Text,
-                modifier = Modifier.weight(1f))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Tok.GapS),
+        ) {
+            AppIconButton(
+                icon = Icons.Filled.ArrowBack,
+                contentDescription = "Kembali",
+                onClick = onBack,
+                tint = Tok.Text,
+            )
+            Text(
+                title, style = MaterialTheme.typography.titleMedium, color = Tok.Text,
+                modifier = Modifier.weight(1f), maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             IconButton(
+                modifier = Modifier.size(Tok.IconBtn),
                 onClick = {
                     if (undoStack.isNotEmpty()) {
                         redoStack.add(snapshot())
@@ -295,9 +303,11 @@ fun EditorScreen(
                 enabled = undoStack.isNotEmpty(),
             ) {
                 Icon(Icons.Filled.Undo, contentDescription = "Urungkan",
-                    tint = if (undoStack.isNotEmpty()) Tok.Text else Tok.Outline)
+                    tint = if (undoStack.isNotEmpty()) Tok.Text else Tok.Border,
+                    modifier = Modifier.size(Tok.Icon))
             }
             IconButton(
+                modifier = Modifier.size(Tok.IconBtn),
                 onClick = {
                     if (redoStack.isNotEmpty()) {
                         undoStack.add(snapshot())
@@ -307,9 +317,10 @@ fun EditorScreen(
                 enabled = redoStack.isNotEmpty(),
             ) {
                 Icon(Icons.Filled.Redo, contentDescription = "Ulangi",
-                    tint = if (redoStack.isNotEmpty()) Tok.Text else Tok.Outline)
+                    tint = if (redoStack.isNotEmpty()) Tok.Text else Tok.Border,
+                    modifier = Modifier.size(Tok.Icon))
             }
-            IconButton(onClick = {
+            IconButton(modifier = Modifier.size(Tok.IconBtn), onClick = {
                 pushUndo()
                 base = initial.copy(Bitmap.Config.ARGB_8888, true)
                 original = initial.copy(Bitmap.Config.ARGB_8888, true)
@@ -317,19 +328,18 @@ fun EditorScreen(
                 offX = 0f; offY = 0f; baseScale = 1f; baseRotation = 0f
                 tick++
             }) {
-                Icon(Icons.Filled.RestartAlt, contentDescription = "Reset editor", tint = Tok.Muted)
+                Icon(Icons.Filled.RestartAlt, contentDescription = "Reset editor",
+                    tint = Tok.Muted, modifier = Modifier.size(Tok.Icon))
             }
-            Button(
+            PrimaryButton(
+                text = "Simpan",
                 onClick = {
                     if (!saving) { saving = true; onSave(renderComposite()) }
                 },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Tok.Accent, contentColor = Tok.OnAccent),
-                shape = RoundedCornerShape(Tok.RadiusS),
-            ) {
-                Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                Text(" Simpan", style = MaterialTheme.typography.titleSmall)
-            }
+                icon = Icons.Filled.Check,
+                enabled = !saving,
+                height = Tok.ButtonHeightS,
+            )
         }
 
         BoxWithConstraints(
@@ -338,7 +348,8 @@ fun EditorScreen(
         ) {
             val side = minOf(maxWidth, maxHeight)
             Box(
-                Modifier.size(side).clip(RoundedCornerShape(Tok.RadiusS))
+                Modifier.size(side).clip(RoundedCornerShape(Tok.Radius))
+                    .border(Tok.BorderWidth, Tok.Border, RoundedCornerShape(Tok.Radius))
                     .pointerInput(tool, bgMode, drawMode, selectedId, brushColor, brushSize, brushAlpha, tolerance) {
                         val factor = WaSpec.STICKER_PX / size.width.toFloat()
                         when {
@@ -442,7 +453,6 @@ fun EditorScreen(
                             ),
                         )
                     }
-                    drawRect(color = Tok.Outline, style = Stroke(width = 1f))
                 }
             }
         }
@@ -450,10 +460,10 @@ fun EditorScreen(
         if (layers.isNotEmpty()) {
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(Tok.GapS),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Layer:", style = MaterialTheme.typography.labelMedium, color = Tok.Muted)
+                Text("Layer:", style = MaterialTheme.typography.bodySmall, color = Tok.Muted)
                 FilterChip(
                     selected = selectedId == null,
                     onClick = { selectedId = null },
@@ -478,10 +488,10 @@ fun EditorScreen(
                             }
                         },
                         enabled = idx < layers.lastIndex,
-                        modifier = Modifier.size(36.dp),
+                        modifier = Modifier.size(Tok.IconBtn),
                     ) {
                         Icon(Icons.Filled.ArrowUpward, contentDescription = "Layer ke depan",
-                            tint = Tok.Muted, modifier = Modifier.size(18.dp))
+                            tint = Tok.Muted, modifier = Modifier.size(Tok.Icon))
                     }
                     IconButton(
                         onClick = {
@@ -491,47 +501,51 @@ fun EditorScreen(
                             }
                         },
                         enabled = idx > 0,
-                        modifier = Modifier.size(36.dp),
+                        modifier = Modifier.size(Tok.IconBtn),
                     ) {
                         Icon(Icons.Filled.ArrowDownward, contentDescription = "Layer ke belakang",
-                            tint = Tok.Muted, modifier = Modifier.size(18.dp))
+                            tint = Tok.Muted, modifier = Modifier.size(Tok.Icon))
                     }
                     IconButton(
                         onClick = {
                             pushUndo()
                             layers.remove(layer); selectedId = null; tick++
                         },
-                        modifier = Modifier.size(36.dp),
+                        modifier = Modifier.size(Tok.IconBtn),
                     ) {
                         Icon(Icons.Filled.Delete, contentDescription = "Hapus layer",
-                            tint = Tok.Danger, modifier = Modifier.size(18.dp))
+                            tint = Tok.Danger, modifier = Modifier.size(Tok.Icon))
                     }
                 }
             }
         }
 
         Column(
-            Modifier.fillMaxWidth().heightIn(max = 230.dp)
-                .clip(RoundedCornerShape(Tok.RadiusS)).background(Tok.Surface)
-                .verticalScroll(rememberScrollState()).padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            Modifier.fillMaxWidth().heightIn(max = Tok.Space32 * 7)
+                .clip(RoundedCornerShape(Tok.Radius)).background(Tok.Surface)
+                .border(Tok.BorderWidth, Tok.Border, RoundedCornerShape(Tok.Radius))
+                .verticalScroll(rememberScrollState()).padding(Tok.Space16),
+            verticalArrangement = Arrangement.spacedBy(Tok.Gap),
         ) {
+            SectionTitle(tool.label)
             when (tool) {
                 Tool.GESER -> {
                     Hint("Geser, cubit untuk zoom, putar dua jari. Yang bergerak: " +
                         (selected?.label() ?: "gambar utama") + ". Pilih layer di atas untuk memindahkannya.")
-                    OutlinedButton(onClick = {
-                        pushUndo()
-                        if (selected != null) {
-                            selected.x = 256f; selected.y = 256f
-                            selected.scale = 1f; selected.rotation = 0f
-                        } else {
-                            offX = 0f; offY = 0f; baseScale = 1f; baseRotation = 0f
-                        }
-                        tick++
-                    }, shape = RoundedCornerShape(Tok.RadiusS)) {
-                        Text("Reset posisi", color = Tok.Accent)
-                    }
+                    NeutralButton(
+                        text = "Reset posisi",
+                        height = Tok.ButtonHeightS,
+                        onClick = {
+                            pushUndo()
+                            if (selected != null) {
+                                selected.x = 256f; selected.y = 256f
+                                selected.scale = 1f; selected.rotation = 0f
+                            } else {
+                                offX = 0f; offY = 0f; baseScale = 1f; baseRotation = 0f
+                            }
+                            tick++
+                        },
+                    )
                 }
                 Tool.TEKS -> {
                     val textLayer = selected?.takeIf { it.type == LayerType.TEXT }
@@ -541,9 +555,13 @@ fun EditorScreen(
                             if (textLayer != null) { textLayer.text = v; tick++ } else newText = v
                         },
                         label = { Text("Teks atau emoji") },
+                        shape = RoundedCornerShape(Tok.RadiusS),
+                        colors = editorFieldColors(),
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Button(
+                    PrimaryButton(
+                        text = "Tambah teks",
+                        height = Tok.ButtonHeightS,
                         onClick = {
                             pushUndo()
                             val layer = Layer(
@@ -556,10 +574,7 @@ fun EditorScreen(
                             newText = ""
                             tick++
                         },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Tok.Accent, contentColor = Tok.OnAccent),
-                        shape = RoundedCornerShape(Tok.RadiusS),
-                    ) { Text("Tambah teks") }
+                    )
                     if (textLayer != null) {
                         SliderRow("Ukuran", textLayer.textSize, 20f..160f) {
                             textLayer.textSize = it; tick++
@@ -567,7 +582,7 @@ fun EditorScreen(
                         SliderRow("Garis tepi", textLayer.strokeWidth, 0f..24f) {
                             textLayer.strokeWidth = it; tick++
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(Tok.GapS)) {
                             listOf("isi" to "Warna isi", "garis" to "Warna garis", "pill" to "Warna pill")
                                 .forEach { (key, label) ->
                                     FilterChip(
@@ -594,7 +609,7 @@ fun EditorScreen(
                         }
                         Row(
                             Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(Tok.GapS),
                         ) {
                             listOf(
                                 FontKind.SANS to "Sans", FontKind.SERIF to "Serif",
@@ -610,7 +625,7 @@ fun EditorScreen(
                         }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(Tok.Space16),
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("Tebal", style = MaterialTheme.typography.bodySmall, color = Tok.Text)
@@ -634,7 +649,7 @@ fun EditorScreen(
                     }
                 }
                 Tool.HAPUS_BG -> {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(Tok.GapS)) {
                         listOf(
                             BgMode.TONGKAT to "Tongkat ajaib",
                             BgMode.KUAS_HAPUS to "Kuas hapus",
@@ -666,20 +681,19 @@ fun EditorScreen(
                 Tool.OUTLINE -> {
                     SliderRow("Ketebalan", outlineThickness, 2f..36f) { outlineThickness = it }
                     PaletteRow(selected = outlineColor) { outlineColor = it }
-                    Button(
+                    PrimaryButton(
+                        text = "Terapkan garis luar",
+                        height = Tok.ButtonHeightS,
                         onClick = {
                             pushUndo(); bakeBase()
                             base = EditorEngine.outline(base, outlineThickness, outlineColor)
                             tick++
                         },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Tok.Accent, contentColor = Tok.OnAccent),
-                        shape = RoundedCornerShape(Tok.RadiusS),
-                    ) { Text("Terapkan garis luar") }
+                    )
                     Hint("Garis luar mengikuti bentuk gambar (alpha). Putih 8px adalah rekomendasi resmi WhatsApp supaya stiker terbaca di background apa pun. Hapus background dulu sebelum garis luar.")
                 }
                 Tool.GAMBAR -> {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(Tok.GapS)) {
                         listOf(DrawMode.KUAS to "Kuas", DrawMode.PENGHAPUS to "Penghapus")
                             .forEach { (mode, label) ->
                                 FilterChip(
@@ -699,7 +713,7 @@ fun EditorScreen(
                 Tool.BENTUK -> {
                     Row(
                         Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(Tok.GapS),
                     ) {
                         listOf(
                             ShapeKind.CIRCLE to "Lingkaran", ShapeKind.ROUNDED to "Kotak membulat",
@@ -714,8 +728,10 @@ fun EditorScreen(
                         }
                     }
                     PaletteRow(selected = shapeColor) { shapeColor = it }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
+                    Row(horizontalArrangement = Arrangement.spacedBy(Tok.GapS)) {
+                        PrimaryButton(
+                            text = "Tambah bentuk",
+                            height = Tok.ButtonHeightS,
                             onClick = {
                                 pushUndo()
                                 val layer = Layer(
@@ -723,23 +739,23 @@ fun EditorScreen(
                                 )
                                 layers.add(layer); selectedId = layer.id; tick++
                             },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Tok.Accent, contentColor = Tok.OnAccent),
-                            shape = RoundedCornerShape(Tok.RadiusS),
-                        ) { Text("Tambah bentuk") }
-                        OutlinedButton(
+                        )
+                        NeutralButton(
+                            text = "Potong gambar",
+                            height = Tok.ButtonHeightS,
                             onClick = {
                                 pushUndo(); bakeBase()
                                 base = EditorEngine.shapeMask(base, shapeKind)
                                 tick++
                             },
-                            shape = RoundedCornerShape(Tok.RadiusS),
-                        ) { Text("Potong gambar", color = Tok.Accent) }
+                        )
                     }
                     Hint("\"Potong gambar\" memakai bentuk sebagai mask: gambar utama dipotong mengikuti bentuk itu.")
                 }
                 Tool.TEMPEL -> {
-                    Button(
+                    PrimaryButton(
+                        text = "Pilih gambar tempelan",
+                        height = Tok.ButtonHeightS,
                         onClick = {
                             tempelPicker.launch(
                                 PickVisualMediaRequest(
@@ -747,10 +763,7 @@ fun EditorScreen(
                                 )
                             )
                         },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Tok.Accent, contentColor = Tok.OnAccent),
-                        shape = RoundedCornerShape(Tok.RadiusS),
-                    ) { Text("Pilih gambar tempelan") }
+                    )
                     Hint("Gambar kedua jadi layer: geser, cubit, dan putar langsung di canvas.")
                 }
                 Tool.FILTER -> {
@@ -759,9 +772,11 @@ fun EditorScreen(
                     SliderRow("Saturasi", saturation, 0f..2f) { saturation = it }
                     Row(
                         Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(Tok.GapS),
                     ) {
-                        Button(
+                        PrimaryButton(
+                            text = "Terapkan",
+                            height = Tok.ButtonHeightS,
                             onClick = {
                                 pushUndo(); bakeBase()
                                 base = EditorEngine.applyColorMatrix(
@@ -771,13 +786,12 @@ fun EditorScreen(
                                 brightness = 0f; contrast = 1f; saturation = 1f
                                 tick++
                             },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Tok.Accent, contentColor = Tok.OnAccent),
-                            shape = RoundedCornerShape(Tok.RadiusS),
-                        ) { Text("Terapkan") }
+                        )
                         listOf("bw" to "Hitam-putih", "sepia" to "Sepia", "invert" to "Invert")
                             .forEach { (key, label) ->
-                                OutlinedButton(
+                                NeutralButton(
+                                    text = label,
+                                    height = Tok.ButtonHeightS,
                                     onClick = {
                                         pushUndo(); bakeBase()
                                         base = EditorEngine.applyColorMatrix(
@@ -785,12 +799,16 @@ fun EditorScreen(
                                         )
                                         tick++
                                     },
-                                    shape = RoundedCornerShape(Tok.RadiusS),
-                                ) { Text(label, color = Tok.Accent) }
+                                )
                             }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedButton(
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(Tok.GapS),
+                    ) {
+                        NeutralButton(
+                            text = "Flip horizontal",
+                            height = Tok.ButtonHeightS,
                             onClick = {
                                 pushUndo(); bakeBase()
                                 base = EditorEngine.flip(base, horizontal = true)
@@ -798,9 +816,10 @@ fun EditorScreen(
                                 layers.forEach { it.x = 512f - it.x; it.rotation = -it.rotation }
                                 tick++
                             },
-                            shape = RoundedCornerShape(Tok.RadiusS),
-                        ) { Text("Flip horizontal", color = Tok.Accent) }
-                        OutlinedButton(
+                        )
+                        NeutralButton(
+                            text = "Flip vertikal",
+                            height = Tok.ButtonHeightS,
                             onClick = {
                                 pushUndo(); bakeBase()
                                 base = EditorEngine.flip(base, horizontal = false)
@@ -808,9 +827,10 @@ fun EditorScreen(
                                 layers.forEach { it.y = 512f - it.y; it.rotation = -it.rotation }
                                 tick++
                             },
-                            shape = RoundedCornerShape(Tok.RadiusS),
-                        ) { Text("Flip vertikal", color = Tok.Accent) }
-                        OutlinedButton(
+                        )
+                        NeutralButton(
+                            text = "Putar 90",
+                            height = Tok.ButtonHeightS,
                             onClick = {
                                 pushUndo(); bakeBase()
                                 base = EditorEngine.rotate90(base)
@@ -821,8 +841,7 @@ fun EditorScreen(
                                 }
                                 tick++
                             },
-                            shape = RoundedCornerShape(Tok.RadiusS),
-                        ) { Text("Putar 90", color = Tok.Accent) }
+                        )
                     }
                 }
             }
@@ -830,7 +849,7 @@ fun EditorScreen(
 
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(Tok.GapS),
         ) {
             ToolButton(Icons.Filled.OpenWith, Tool.GESER, tool) { tool = it }
             ToolButton(Icons.Filled.TextFields, Tool.TEKS, tool) { tool = it }
@@ -891,10 +910,23 @@ private fun drawSegment(
 
 @Composable
 private fun chipColors() = FilterChipDefaults.filterChipColors(
-    containerColor = Tok.Surface2,
+    containerColor = Tok.Surface,
     labelColor = Tok.Muted,
     selectedContainerColor = Tok.Accent,
     selectedLabelColor = Tok.OnAccent,
+)
+
+@Composable
+private fun editorFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = Tok.Accent,
+    unfocusedBorderColor = Tok.Border,
+    focusedLabelColor = Tok.Muted,
+    unfocusedLabelColor = Tok.Muted,
+    cursorColor = Tok.Accent,
+    focusedContainerColor = Tok.Surface2,
+    unfocusedContainerColor = Tok.Surface2,
+    focusedTextColor = Tok.Text,
+    unfocusedTextColor = Tok.Text,
 )
 
 @Composable
@@ -915,32 +947,32 @@ private fun SliderRow(
     label: String, value: Float, range: ClosedFloatingPointRange<Float>,
     onChange: (Float) -> Unit,
 ) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = MaterialTheme.typography.bodySmall, color = Tok.Text,
-            modifier = Modifier.weight(0.35f))
-        Slider(
-            value = value, onValueChange = onChange, valueRange = range,
-            modifier = Modifier.weight(0.65f),
-            colors = SliderDefaults.colors(
-                thumbColor = Tok.Accent, activeTrackColor = Tok.Accent,
-                inactiveTrackColor = Tok.Surface2,
-            ),
-        )
+    val valueText = if (range.endInclusive <= 2f) {
+        "%.2f".format(value).replace('.', ',')
+    } else {
+        value.toInt().toString()
     }
+    CompactSlider(
+        label = label,
+        valueText = valueText,
+        value = value,
+        onValueChange = onChange,
+        valueRange = range,
+    )
 }
 
 @Composable
 private fun PaletteRow(selected: Int, onPick: (Int) -> Unit) {
     Row(
         Modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(Tok.GapS),
     ) {
         Palette.forEach { c ->
             Box(
-                Modifier.size(34.dp).clip(CircleShape).background(Color(c))
+                Modifier.size(Tok.ChipHeight).clip(CircleShape).background(Color(c))
                     .border(
-                        width = if (c == selected) 3.dp else 1.dp,
-                        color = if (c == selected) Tok.Accent else Tok.Outline,
+                        width = if (c == selected) Tok.Space4 else Tok.BorderWidth,
+                        color = if (c == selected) Tok.Accent else Tok.Border,
                         shape = CircleShape,
                     )
                     .clickable { onPick(c) }
@@ -955,16 +987,24 @@ private fun ToolButton(
 ) {
     val active = tool == current
     Column(
-        Modifier.clip(RoundedCornerShape(Tok.RadiusS))
+        Modifier.width(Tok.Space32 * 2).clip(RoundedCornerShape(Tok.RadiusS))
             .background(if (active) Tok.Accent else Tok.Surface)
+            .then(
+                if (active) Modifier
+                else Modifier.border(Tok.BorderWidth, Tok.Border, RoundedCornerShape(Tok.RadiusS))
+            )
             .clickable { onPick(tool) }
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = Tok.Space8, vertical = Tok.Space8),
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(Tok.Space4),
     ) {
         Icon(icon, contentDescription = tool.label,
-            tint = if (active) Tok.OnAccent else Tok.Muted, modifier = Modifier.size(22.dp))
-        Text(tool.label, style = MaterialTheme.typography.labelSmall,
-            color = if (active) Tok.OnAccent else Tok.Muted)
+            tint = if (active) Tok.OnAccent else Tok.Muted, modifier = Modifier.size(Tok.Icon))
+        Text(
+            tool.label, style = MaterialTheme.typography.labelSmall,
+            color = if (active) Tok.OnAccent else Tok.Muted,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

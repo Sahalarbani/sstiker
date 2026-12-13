@@ -13,13 +13,17 @@ import android.os.Environment
 import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -33,13 +37,11 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -50,7 +52,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
@@ -88,7 +90,13 @@ fun EmojiTagDialog(
     var text by remember { mutableStateOf(initial.joinToString(" ")) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Tag emoji") },
+        shape = RoundedCornerShape(Tok.Radius),
+        title = {
+            Text(
+                "Tag emoji",
+                style = MaterialTheme.typography.titleMedium, color = Tok.Text,
+            )
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(Tok.GapS)) {
                 Text(
@@ -99,16 +107,22 @@ fun EmojiTagDialog(
                 OutlinedTextField(
                     value = text, onValueChange = { text = it },
                     label = { Text("Emoji, pisahkan spasi") },
+                    shape = RoundedCornerShape(Tok.RadiusS),
+                    colors = extrasFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
         },
         confirmButton = {
-            TextButton(onClick = { onSave(parseEmojiTags(text)) }) {
-                Text("Simpan", color = Tok.Accent)
-            }
+            PrimaryButton(
+                text = "Simpan",
+                height = Tok.ButtonHeightS,
+                onClick = { onSave(parseEmojiTags(text)) },
+            )
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } },
+        dismissButton = {
+            NeutralButton(text = "Batal", height = Tok.ButtonHeightS, onClick = onDismiss)
+        },
         containerColor = Tok.Surface,
     )
 }
@@ -216,7 +230,13 @@ fun SoundDialog(
 
     AlertDialog(
         onDismissRequest = { stopPlayer(); onDismiss() },
-        title = { Text("Suara stiker") },
+        shape = RoundedCornerShape(Tok.Radius),
+        title = {
+            Text(
+                "Suara stiker",
+                style = MaterialTheme.typography.titleMedium, color = Tok.Text,
+            )
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(Tok.GapS)) {
                 Text(
@@ -235,7 +255,10 @@ fun SoundDialog(
                         style = MaterialTheme.typography.bodyMedium, color = Tok.Text,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(Tok.GapS)) {
-                        OutlinedButton(
+                        NeutralButton(
+                            text = "Putar",
+                            icon = Icons.Filled.PlayArrow,
+                            height = Tok.ButtonHeightS,
                             onClick = {
                                 stopPlayer()
                                 try {
@@ -250,12 +273,12 @@ fun SoundDialog(
                                     toast("Pratinjau gagal: ${e.message}")
                                 }
                             },
-                            shape = RoundedCornerShape(Tok.RadiusS),
-                        ) {
-                            Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Tok.Accent)
-                            Text("Putar", color = Tok.Accent)
-                        }
-                        OutlinedButton(
+                        )
+                        NeutralButton(
+                            text = "Hapus",
+                            icon = Icons.Filled.Delete,
+                            height = Tok.ButtonHeightS,
+                            contentColor = Tok.Danger,
                             onClick = {
                                 stopPlayer()
                                 store.stickerFile(pack.id, soundName).delete()
@@ -266,26 +289,21 @@ fun SoundDialog(
                                 onChanged(updated)
                                 toast("Suara dihapus.")
                             },
-                            shape = RoundedCornerShape(Tok.RadiusS),
-                        ) {
-                            Icon(Icons.Filled.Delete, contentDescription = null, tint = Tok.Danger)
-                            Text("Hapus", color = Tok.Danger)
-                        }
+                        )
                     }
                 } else {
                     Text("Belum ada suara.", style = MaterialTheme.typography.bodyMedium,
                         color = Tok.Muted)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(Tok.GapS)) {
-                    OutlinedButton(
+                    NeutralButton(
+                        text = "Import",
+                        icon = Icons.Filled.UploadFile,
+                        height = Tok.ButtonHeightS,
                         onClick = {
                             importPicker.launch(arrayOf("audio/ogg", "audio/opus", "audio/mp4", "audio/*"))
                         },
-                        shape = RoundedCornerShape(Tok.RadiusS),
-                    ) {
-                        Icon(Icons.Filled.UploadFile, contentDescription = null, tint = Tok.Accent)
-                        Text("Import", color = Tok.Accent)
-                    }
+                    )
                     if (recording) {
                         Button(
                             onClick = {
@@ -294,27 +312,31 @@ fun SoundDialog(
                                     { recorder = null; recording = false },
                                     { applySound(it) }, toast)
                             },
+                            modifier = Modifier.height(Tok.ButtonHeightS),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = Tok.Danger, contentColor = Tok.Text),
-                            shape = RoundedCornerShape(Tok.RadiusS),
+                            shape = CircleShape,
                         ) {
                             Icon(Icons.Filled.Stop, contentDescription = null)
                             Text("Stop ($recordSeconds/10 dtk)")
                         }
                     } else {
-                        OutlinedButton(
+                        NeutralButton(
+                            text = "Rekam",
+                            icon = Icons.Filled.Mic,
+                            height = Tok.ButtonHeightS,
                             onClick = { micPermission.launch(Manifest.permission.RECORD_AUDIO) },
-                            shape = RoundedCornerShape(Tok.RadiusS),
-                        ) {
-                            Icon(Icons.Filled.Mic, contentDescription = null, tint = Tok.Accent)
-                            Text("Rekam", color = Tok.Accent)
-                        }
+                        )
                     }
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = { stopPlayer(); onDismiss() }) { Text("Tutup") }
+            NeutralButton(
+                text = "Tutup",
+                height = Tok.ButtonHeightS,
+                onClick = { stopPlayer(); onDismiss() },
+            )
         },
         containerColor = Tok.Surface,
     )
@@ -509,14 +531,20 @@ fun AboutScreen(onBack: () -> Unit, toast: (String) -> Unit) {
     var status by remember { mutableStateOf<String?>(null) }
 
     Column(
-        Modifier.fillMaxSize().padding(Tok.Margin)
+        Modifier.fillMaxSize().background(Tok.Bg).padding(Tok.Margin)
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(Tok.Gap),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.Filled.ArrowBack, contentDescription = "Kembali", tint = Tok.Text)
-            }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Tok.Gap),
+        ) {
+            AppIconButton(
+                icon = Icons.Filled.ArrowBack,
+                contentDescription = "Kembali",
+                onClick = onBack,
+                tint = Tok.Text,
+            )
             Text("Tentang Sstiker", style = MaterialTheme.typography.titleMedium, color = Tok.Text)
         }
         Text(
@@ -550,8 +578,10 @@ fun AboutScreen(onBack: () -> Unit, toast: (String) -> Unit) {
         AboutSection(
             "Stiker animasi (GIF)",
             "Impor GIF atau WebP animasi lewat Gambar/GIF atau Pilih file, lalu " +
-                "atur trim, kecepatan, garis luar, hapus background, dan teks di " +
-                "editor animasi. Paket animasi terpisah dari paket statis karena " +
+                "atur trim, kecepatan, hapus background, dan teks di editor " +
+                "animasi. Editor animasi sengaja tanpa garis luar supaya tidak " +
+                "lag; garis luar tersedia di editor statis. Paket animasi " +
+                "terpisah dari paket statis karena " +
                 "WhatsApp melarang campur dalam satu paket. Batasnya animated " +
                 "WebP 512x512 maks 500 KB dan maks 10 detik; Sstiker menurunkan " +
                 "kualitas dan melewati frame otomatis bila terlalu besar.",
@@ -562,7 +592,7 @@ fun AboutScreen(onBack: () -> Unit, toast: (String) -> Unit) {
                 "itu roadmap berikutnya, bukan setengah jadi. Hapus background " +
                 "memakai tongkat ajaib + kuas manual.",
         )
-        Text("Pembaruan", style = MaterialTheme.typography.titleSmall, color = Tok.Text)
+        AboutPanel("Pembaruan") {
         status?.let {
             Text(it, style = MaterialTheme.typography.bodySmall, color = Tok.Muted)
         }
@@ -576,7 +606,10 @@ fun AboutScreen(onBack: () -> Unit, toast: (String) -> Unit) {
                 color = Tok.Muted)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(Tok.GapS)) {
-            OutlinedButton(
+            NeutralButton(
+                text = "Cek update",
+                height = Tok.ButtonHeightS,
+                enabled = !checking,
                 onClick = {
                     checking = true
                     status = "Mengecek GitHub Releases..."
@@ -599,12 +632,12 @@ fun AboutScreen(onBack: () -> Unit, toast: (String) -> Unit) {
                         }
                     }
                 },
-                enabled = !checking,
-                shape = RoundedCornerShape(Tok.RadiusS),
-            ) { Text("Cek update", color = Tok.Accent) }
+            )
             update?.let { info ->
                 if (downloaded == null) {
-                    Button(
+                    PrimaryButton(
+                        text = "Unduh v${info.version}",
+                        height = Tok.ButtonHeightS,
                         onClick = {
                             progress = 0
                             scope.launch {
@@ -624,12 +657,11 @@ fun AboutScreen(onBack: () -> Unit, toast: (String) -> Unit) {
                                 }
                             }
                         },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Tok.Accent, contentColor = Tok.OnAccent),
-                        shape = RoundedCornerShape(Tok.RadiusS),
-                    ) { Text("Unduh v${info.version}") }
+                    )
                 } else {
-                    Button(
+                    PrimaryButton(
+                        text = "Pasang update",
+                        height = Tok.ButtonHeightS,
                         onClick = {
                             try {
                                 Updater.install(context, downloaded!!)
@@ -637,14 +669,12 @@ fun AboutScreen(onBack: () -> Unit, toast: (String) -> Unit) {
                                 toast(e.message ?: "Install gagal.")
                             }
                         },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Tok.Accent, contentColor = Tok.OnAccent),
-                        shape = RoundedCornerShape(Tok.RadiusS),
-                    ) { Text("Pasang update") }
+                    )
                 }
             }
         }
-        Text("Log debug", style = MaterialTheme.typography.titleSmall, color = Tok.Text)
+        }
+        AboutPanel("Log debug") {
         Text(
             "Kalau gambar gagal dibaca atau ada yang aneh, bagikan log ini. " +
                 "Isinya hanya format/ukuran gambar dan sebab gagal, tanpa nama " +
@@ -652,25 +682,57 @@ fun AboutScreen(onBack: () -> Unit, toast: (String) -> Unit) {
             style = MaterialTheme.typography.bodySmall, color = Tok.Muted,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(Tok.GapS)) {
-            OutlinedButton(
+            NeutralButton(
+                text = "Bagikan log",
+                height = Tok.ButtonHeightS,
+                modifier = Modifier.weight(1f),
                 onClick = { shareDebugLog(context) },
-                shape = RoundedCornerShape(Tok.RadiusS),
-            ) { Text("Bagikan log debug", color = Tok.Accent) }
-            OutlinedButton(
+            )
+            NeutralButton(
+                text = "Bersihkan log",
+                height = Tok.ButtonHeightS,
+                modifier = Modifier.weight(1f),
                 onClick = {
                     DebugLog.clear(context)
                     toast("Log debug dibersihkan.")
                 },
-                shape = RoundedCornerShape(Tok.RadiusS),
-            ) { Text("Bersihkan log", color = Tok.Accent) }
+            )
+        }
         }
     }
 }
 
 @Composable
+private fun AboutPanel(title: String, content: @Composable () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(Tok.Radius))
+            .background(Tok.Surface)
+            .border(Tok.BorderWidth, Tok.Border, RoundedCornerShape(Tok.Radius))
+            .padding(Tok.Space16),
+        verticalArrangement = Arrangement.spacedBy(Tok.Gap),
+    ) {
+        SectionTitle(title)
+        content()
+    }
+}
+
+@Composable
 private fun AboutSection(title: String, body: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(title, style = MaterialTheme.typography.titleSmall, color = Tok.Text)
+    AboutPanel(title) {
         Text(body, style = MaterialTheme.typography.bodySmall, color = Tok.Muted)
     }
 }
+
+@Composable
+private fun extrasFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = Tok.Accent,
+    unfocusedBorderColor = Tok.Border,
+    focusedLabelColor = Tok.Muted,
+    unfocusedLabelColor = Tok.Muted,
+    cursorColor = Tok.Accent,
+    focusedContainerColor = Tok.Surface2,
+    unfocusedContainerColor = Tok.Surface2,
+    focusedTextColor = Tok.Text,
+    unfocusedTextColor = Tok.Text,
+)
