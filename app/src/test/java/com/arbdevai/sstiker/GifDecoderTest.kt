@@ -167,7 +167,7 @@ class GifDecoderTest {
         assertEquals(0xFF306F11.toInt(), pixels[0])
         assertEquals(0xFF204AB6.toInt(), pixels[pixels.size - 1])
         assertEquals(17556095339576L, pixels.fold(0L) { acc, px -> acc + (px.toLong() and 0xFFFFFFFFL) })
-        assertEquals(10508966, pixels.fold(0) { acc, p -> acc xor p })
+        assertEquals(10508966L, pixels.fold(0L) { acc, p -> acc xor (p.toLong() and 0xFFFFFFFFL) })
 
         val solid = GifDecoder.decode(gifE)!!
         assertEquals(256, solid.frames[0].pixels.size)
