@@ -128,3 +128,42 @@
   Belum terbukti di HP: tampilan Beranda/Detail hasil redesign.
   Bagian 2 menyusul: editor statis/animasi + dialog lain + hapus garis
   luar animasi (lag laporan user) + rilis v1.2.0.
+- 2026-12-14 REDESIGN B Bagian 2 (final) + RILIS v1.2.0 SELESAI: commit
+  1a9ae6b, CI run 49181750664 HIJAU satu run (unit test lama +
+  assembleRelease signed + publish), rilis
+  https://github.com/Sahalarbani/sstiker/releases/tag/v1.2.0 APK
+  Sstiker-v1.2.0.apk 1.348.855 byte, versionCode 6, signature sama.
+  Isi: (1) garis luar editor animasi DIHAPUS TOTAL (state/toggle/slider/
+  palette/parameter renderAnimFrame/panggilan EditorEngine.outline dari
+  jalur animasi; grep word-boundary outline + "garis luar" di
+  AnimEditorScreen.kt = 0, sisa hanya OutlinedTextField; garis luar
+  editor statis Tool.OUTLINE utuh; Bantuan jujur soal ini).
+  (2) Performa preview animasi: render frame pindah dari remember di
+  main thread ke LaunchedEffect + Dispatchers.Default, frame sebelumnya
+  tetap tampil selagi render, tanpa cache bitmap besar (aman RAM);
+  flood-fill tongkat juga di Default; estimate/save tetap IO; hasil
+  encode tidak berubah. (3) Editor animasi B: header ringkas + Simpan,
+  preview checkerboard radius 20 fleksibel, transport play/pause bulat
+  hijau + Frame x/y + durasi/perkiraan, SegmentedControl Pas
+  penuh/Penuhi, panel surface radius 20 ber-SectionTitle (Potong,
+  Kecepatan segmented 0.5-2x, Hapus background, Teks/emoji) semua
+  CompactSlider, bottom bar Simpan primary pill selalu terlihat +
+  progres, info batas WA ringkas. (4) Editor statis bahasa visual sama:
+  header AppIconButton + Simpan pill, canvas radius 20, panel alat
+  surface radius 20 + SectionTitle tool, SliderRow lama jadi
+  CompactSlider, tombol Primary/Neutral (teks tidak hijau semua), chip
+  terpilih hijau saja, toolbar bawah ikon+label lebar seragam terpilih
+  hijau; semua fungsi lama utuh (geser/zoom/putar, teks
+  stroke/font/pill, tongkat+kuas, garis luar statis, gambar, bentuk+
+  mask, tempelan, emoji via teks, filter/flip/putar, undo/redo).
+  (5) Dialog Extras: EmojiTagDialog + SoundDialog radius 20
+  Primary/Neutral, Tentang/Bantuan panel surface + SectionTitle,
+  update/log tombol netral+primary. Audit hardcoded sebelum->sesudah:
+  AnimEditorScreen dp7/offscale2 -> dp0/offscale0/sp0; EditorScreen
+  dp31/offscale11 -> dp0/offscale0/sp0; Extras dp1/offscale0 ->
+  dp0/offscale0/sp0; Ui dp0/sp0; Theme sp6 dp23/offscale2 (14
+  ThumbRadius + 18 SliderThumb, token bernama). Panel editor statis
+  maks Space32*7, tombol tool lebar Space32*2 (turunan token).
+  Belum terbukti di HP: tampilan redesign semua layar, lag editor
+  animasi sembuh atau tidak, update in-app ke v1.2.0, tambah paket
+  animasi/statis ke WA, suara paket. Itu tes user.

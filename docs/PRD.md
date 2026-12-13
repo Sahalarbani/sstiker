@@ -79,13 +79,14 @@ akun/cloud, trim audio dari file panjang.
 
 4. v1.1.0 animasi: decoder GIF89a + parser/mux animated WebP murni Kotlin
    (tanpa NDK; ANMF dari ALPH+VP8/VP8L per frame, terverifikasi libwebp),
-   editor animasi (play/pause, trim, kecepatan, contain/cover, outline +
-   mask tongkat ajaib frame pertama + teks semua frame), dialog konflik
+   editor animasi (play/pause, trim, kecepatan, contain/cover,
+   mask tongkat ajaib frame pertama + teks semua frame; outline animasi
+   dihapus di v1.2.0 karena lag), dialog konflik
    paket statis/animasi, gambar statis ke paket animasi jadi 2 frame identik.
 
-5. v1.2.0 redesign B Gelap Premium (berlangsung, per bagian): Bagian 1 token
-   B + komponen bersama (PrimaryButton/NeutralButton/SectionTitle/
-   CompactSlider/SegmentedControl/StatusText) + Beranda + Detail paket +
-   dialog paket, tanpa rilis publik dan tanpa ubah versi. Bagian 2 editor
-   statis/animasi + dialog lain (termasuk hapus garis luar animasi yang
-   bikin lag) + rilis v1.2.0.
+5. v1.2.0 redesign B Gelap Premium SELESAI (2026-12-14, per bagian):
+   Bagian 1 token B + komponen bersama + Beranda + Detail paket + dialog
+   paket. Bagian 2 editor statis/animasi + dialog lain + rilis v1.2.0.
+   Garis luar editor animasi dihapus total (bikin lag; tetap ada di
+   editor statis) dan preview animasi dirender di background thread
+   (frame lama tetap tampil, tanpa cache bitmap besar).
