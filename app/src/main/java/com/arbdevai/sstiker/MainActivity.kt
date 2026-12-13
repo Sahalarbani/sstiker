@@ -93,6 +93,7 @@ private sealed interface Screen {
     data object PackList : Screen
     data class PackDetail(val packId: String) : Screen
     data class Editor(val packId: String, val stickerId: String?) : Screen
+    data class AnimEditor(val packId: String, val stickerId: String?) : Screen
     data object About : Screen
 }
 
@@ -103,6 +104,7 @@ fun AppRoot() {
     val packs = remember { mutableStateListOf<StickerPack>().apply { addAll(store.load()) } }
     var screen by remember { mutableStateOf<Screen>(Screen.PackList) }
     var editorBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var editorSource by remember { mutableStateOf<AnimSource?>(null) }
     var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
     LaunchedEffect(Unit) {
         availableUpdate = withContext(Dispatchers.IO) {
@@ -178,6 +180,7 @@ fun AppRoot() {
                                     name = (pack.name + " salinan").take(WaSpec.NAME_MAX),
                                     publisher = pack.publisher,
                                     trayAuto = pack.trayAuto,
+                                    animated = pack.animated,
                                 )
                                 val dir = store.packDir(newPack.id).apply { mkdirs() }
                                 val srcDir = store.packDir(pack.id)
@@ -236,16 +239,48 @@ fun AppRoot() {
                                 editorBitmap = bmp
                                 screen = Screen.Editor(pack.id, null)
                             },
+                            onAnimatedSticker = { source, createNewPack ->
+                                editorSource = source
+                                if (createNewPack) {
+                                    val animPack = StickerPack(
+                                        id = newId(),
+                                        name = (pack.name + " Animasi").take(WaSpec.NAME_MAX),
+                                        publisher = pack.publisher,
+                                        animated = true,
+                                    )
+                                    packs.add(0, animPack)
+                                    store.packDir(animPack.id).mkdirs()
+                                    persist()
+                                    toast("Paket animasi baru: \"${animPack.name}\".")
+                                    screen = Screen.AnimEditor(animPack.id, null)
+                                } else {
+                                    screen = Screen.AnimEditor(pack.id, null)
+                                }
+                            },
                             onEditSticker = { sticker ->
                                 scope.launch {
-                                    val bmp = withContext(Dispatchers.IO) {
-                                        ImageOps.decodeFile(store.stickerFile(pack.id, sticker.fileName))
-                                    }
-                                    if (bmp == null) {
-                                        toast("File stiker tidak bisa dibaca.")
+                                    if (pack.animated || sticker.animated) {
+                                        val source = withContext(Dispatchers.IO) {
+                                            AnimEngine.decodeAnimatedFile(
+                                                store.stickerFile(pack.id, sticker.fileName)
+                                            )
+                                        }
+                                        if (source == null) {
+                                            toast("File stiker animasi tidak bisa dibaca.")
+                                        } else {
+                                            editorSource = source
+                                            screen = Screen.AnimEditor(pack.id, sticker.id)
+                                        }
                                     } else {
-                                        editorBitmap = bmp
-                                        screen = Screen.Editor(pack.id, sticker.id)
+                                        val bmp = withContext(Dispatchers.IO) {
+                                            ImageOps.decodeFile(store.stickerFile(pack.id, sticker.fileName))
+                                        }
+                                        if (bmp == null) {
+                                            toast("File stiker tidak bisa dibaca.")
+                                        } else {
+                                            editorBitmap = bmp
+                                            screen = Screen.Editor(pack.id, sticker.id)
+                                        }
                                     }
                                 }
                             },
@@ -302,6 +337,79 @@ fun AppRoot() {
                                     }
                                     refreshTray(pack)
                                     toast("Stiker tersimpan: ${formatBytes(result.bytes.size.toLong())} (kualitas WebP ${result.quality}).")
+                                    screen = Screen.PackDetail(pack.id)
+                                }
+                            },
+                        )
+                    }
+                }
+                is Screen.AnimEditor -> {
+                    val pack = packs.firstOrNull { it.id == s.packId }
+                    val source = editorSource
+                    if (pack == null || source == null) {
+                        screen = Screen.PackList
+                    } else {
+                        BackHandler { screen = Screen.PackDetail(pack.id) }
+                        AnimEditorScreen(
+                            source = source,
+                            title = if (s.stickerId == null) "Stiker animasi baru" else "Edit stiker animasi",
+                            toast = ::toast,
+                            onBack = { screen = Screen.PackDetail(pack.id) },
+                            onSave = { result ->
+                                scope.launch {
+                                    try {
+                                        withContext(Dispatchers.IO) {
+                                            val dir = store.packDir(pack.id).apply { mkdirs() }
+                                            if (s.stickerId == null) {
+                                                val id = newId()
+                                                val fileName = "$id.webp"
+                                                File(dir, fileName).writeBytes(result.bytes)
+                                                pack.stickers.add(
+                                                    StickerItem(
+                                                        id, fileName,
+                                                        result.bytes.size.toLong(),
+                                                        animated = true,
+                                                        frameCount = result.frameCount,
+                                                        durationMs = result.durationMs,
+                                                    )
+                                                )
+                                            } else {
+                                                val idx = pack.stickers.indexOfFirst { st ->
+                                                    st.id == s.stickerId
+                                                }
+                                                if (idx >= 0) {
+                                                    val old = pack.stickers[idx]
+                                                    File(dir, old.fileName)
+                                                        .writeBytes(result.bytes)
+                                                    pack.stickers[idx] = old.copy(
+                                                        sizeBytes = result.bytes.size.toLong(),
+                                                        animated = true,
+                                                        frameCount = result.frameCount,
+                                                        durationMs = result.durationMs,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    } catch (e: Exception) {
+                                        DebugLog.log(
+                                            context, "simpan",
+                                            "animasi gagal exception=${e.javaClass.simpleName}",
+                                        )
+                                        toast(
+                                            "Stiker animasi gagal disimpan: " +
+                                                "${e.message ?: "penyimpanan bermasalah"}. " +
+                                                "Hasil edit masih di editor, coba Simpan lagi."
+                                        )
+                                        return@launch
+                                    }
+                                    pack.animated = true
+                                    refreshTray(pack)
+                                    toast(
+                                        "Stiker animasi tersimpan: " +
+                                            "${formatBytes(result.bytes.size.toLong())}, " +
+                                            "${result.frameCount} frame, " +
+                                            "${"%.1f".format(result.durationMs / 1000f)} detik."
+                                    )
                                     screen = Screen.PackDetail(pack.id)
                                 }
                             },
@@ -431,7 +539,8 @@ private fun PackRow(
             Text(pack.name, style = MaterialTheme.typography.titleMedium, color = Tok.Text,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                "${pack.publisher} - ${pack.stickers.size}/${WaSpec.PACK_MAX} stiker",
+                "${pack.publisher} - ${pack.stickers.size}/${WaSpec.PACK_MAX} stiker" +
+                    if (pack.animated) " - ANIMASI" else "",
                 style = MaterialTheme.typography.bodySmall, color = Tok.Muted,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
@@ -515,6 +624,7 @@ private fun PackDetailScreen(
     onEditMeta: (String, String) -> Unit,
     onChanged: () -> Unit,
     onNewSticker: (Bitmap) -> Unit,
+    onAnimatedSticker: (AnimSource, Boolean) -> Unit,
     onEditSticker: (StickerItem) -> Unit,
     toast: (String) -> Unit,
 ) {
@@ -525,6 +635,8 @@ private fun PackDetailScreen(
     var emojiSticker by remember { mutableStateOf<StickerItem?>(null) }
     var soundSticker by remember { mutableStateOf<StickerItem?>(null) }
     var showTrayPicker by remember { mutableStateOf(false) }
+    var pendingAnimated by remember { mutableStateOf<AnimSource?>(null) }
+    var pendingStatic by remember { mutableStateOf<Bitmap?>(null) }
     var waStatus by remember(pack.id, pack.imageDataVersion) { mutableStateOf<String?>(null) }
     var refreshTick by remember { mutableStateOf(0) }
 
@@ -548,24 +660,37 @@ private fun PackDetailScreen(
         }
     }
 
-    val photoPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickVisualMedia()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            scope.launch {
-                val result = withContext(Dispatchers.IO) {
-                    when (val r = ImageOps.decodeUriResult(context, uri)) {
-                        is DecodeResult.Success -> DecodeResult.Success(ImageOps.fitToSticker(r.bitmap))
-                        is DecodeResult.Failure -> r
-                    }
+    fun handleImport(uri: Uri) {
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { AnimEngine.decodeImport(context, uri) }
+            when (result) {
+                is ImportResult.Failure -> toast(result.message)
+                is ImportResult.Animated -> when {
+                    pack.animated || pack.stickers.isEmpty() ->
+                        onAnimatedSticker(result.source, false)
+                    else -> pendingAnimated = result.source
                 }
-                when (result) {
-                    is DecodeResult.Success -> onNewSticker(result.bitmap)
-                    is DecodeResult.Failure -> toast(result.message)
+                is ImportResult.Static -> {
+                    val fitted = withContext(Dispatchers.IO) {
+                        ImageOps.fitToSticker(result.bitmap)
+                    }
+                    if (pack.animated && pack.stickers.isNotEmpty()) {
+                        pendingStatic = fitted
+                    } else {
+                        onNewSticker(fitted)
+                    }
                 }
             }
         }
     }
+
+    val photoPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? -> if (uri != null) handleImport(uri) }
+
+    val filePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? -> if (uri != null) handleImport(uri) }
 
     val trayPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
@@ -624,12 +749,13 @@ private fun PackDetailScreen(
             toast("Ikon tray belum ada atau terlalu besar. Buka Ganti ikon tray lalu pilih Otomatis/gambar.")
             return
         }
-        val missing = pack.stickers.firstOrNull { st ->
+        val fileSizes = pack.stickers.map { st ->
             val f = store.stickerFile(pack.id, st.fileName)
-            !f.exists() || f.length() == 0L || f.length() > WaSpec.STICKER_MAX_BYTES
+            if (f.exists()) f.length() else -1L
         }
-        if (missing != null) {
-            toast("Ada file stiker yang hilang/terlalu besar. Edit ulang atau hapus stiker itu.")
+        val contentsError = validatePackContents(pack, fileSizes)
+        if (contentsError != null) {
+            toast(contentsError)
             return
         }
         if (packCount > WaSpec.APP_PACKS_MAX) {
@@ -651,7 +777,8 @@ private fun PackDetailScreen(
                 Text(pack.name, style = MaterialTheme.typography.titleMedium, color = Tok.Text,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    "${pack.publisher} - ${pack.stickers.size}/${WaSpec.PACK_MAX} stiker (min ${WaSpec.PACK_MIN})",
+                    "${pack.publisher} - ${pack.stickers.size}/${WaSpec.PACK_MAX} stiker (min ${WaSpec.PACK_MIN})" +
+                        if (pack.animated) " - ANIMASI" else "",
                     style = MaterialTheme.typography.bodySmall, color = Tok.Muted,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
@@ -701,21 +828,41 @@ private fun PackDetailScreen(
                 ) { Text("Business", color = Tok.Accent) }
             }
         }
-        OutlinedButton(
-            onClick = {
-                if (pack.stickers.size >= WaSpec.PACK_MAX) {
-                    toast("Paket sudah penuh (${WaSpec.PACK_MAX} stiker, batas WhatsApp).")
-                } else {
-                    photoPicker.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                    )
-                }
-            },
-            modifier = Modifier.fillMaxWidth().padding(top = Tok.GapS),
-            shape = RoundedCornerShape(Tok.RadiusS),
+        Row(
+            Modifier.fillMaxWidth().padding(top = Tok.GapS),
+            horizontalArrangement = Arrangement.spacedBy(Tok.GapS),
         ) {
-            Icon(Icons.Filled.Add, contentDescription = null, tint = Tok.Accent)
-            Text("  Stiker dari gambar", color = Tok.Accent)
+            OutlinedButton(
+                onClick = {
+                    if (pack.stickers.size >= WaSpec.PACK_MAX) {
+                        toast("Paket sudah penuh (${WaSpec.PACK_MAX} stiker, batas WhatsApp).")
+                    } else {
+                        photoPicker.launch(
+                            PickVisualMediaRequest(
+                                ActivityResultContracts.PickVisualMedia.ImageOnly
+                            )
+                        )
+                    }
+                },
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(Tok.RadiusS),
+            ) {
+                Icon(Icons.Filled.Add, contentDescription = null, tint = Tok.Accent)
+                Text("  Gambar/GIF", color = Tok.Accent)
+            }
+            OutlinedButton(
+                onClick = {
+                    if (pack.stickers.size >= WaSpec.PACK_MAX) {
+                        toast("Paket sudah penuh (${WaSpec.PACK_MAX} stiker, batas WhatsApp).")
+                    } else {
+                        filePicker.launch(arrayOf("image/*"))
+                    }
+                },
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(Tok.RadiusS),
+            ) {
+                Text("Pilih file", color = Tok.Accent)
+            }
         }
 
         if (pack.stickers.isEmpty()) {
@@ -742,8 +889,16 @@ private fun PackDetailScreen(
                             )
                         }
                         Text(
-                            formatBytes(sticker.sizeBytes) +
-                                if (sticker.soundFileName != null) " - bersuara" else "",
+                            buildString {
+                                append(formatBytes(sticker.sizeBytes))
+                                if (sticker.animated) {
+                                    append(
+                                        " - animasi ${sticker.frameCount} frame " +
+                                            "${"%.1f".format(sticker.durationMs / 1000f)} dtk"
+                                    )
+                                }
+                                if (sticker.soundFileName != null) append(" - bersuara")
+                            },
                             style = MaterialTheme.typography.labelSmall, color = Tok.Muted,
                         )
                         if (sticker.emojis.isNotEmpty()) {
@@ -867,26 +1022,45 @@ private fun PackDetailScreen(
                             menuSticker = null
                             scope.launch {
                                 val msg = withContext(Dispatchers.IO) {
-                                    val bmp = ImageOps.decodeFile(
-                                        store.stickerFile(pack.id, sticker.fileName))
-                                    if (bmp == null) "File stiker tidak bisa dibaca."
-                                    else exportStickerToGallery(
-                                        context, bmp, "sstiker-${sticker.id}", webp = true)
+                                    if (sticker.animated) {
+                                        exportStickerFileToGallery(
+                                            context,
+                                            store.stickerFile(pack.id, sticker.fileName),
+                                            "sstiker-${sticker.id}",
+                                        )
+                                    } else {
+                                        val bmp = ImageOps.decodeFile(
+                                            store.stickerFile(pack.id, sticker.fileName))
+                                        if (bmp == null) "File stiker tidak bisa dibaca."
+                                        else exportStickerToGallery(
+                                            context, bmp, "sstiker-${sticker.id}", webp = true)
+                                    }
                                 }
                                 toast(msg)
                             }
                         }) {
                             Icon(Icons.Filled.PhotoLibrary, contentDescription = null, tint = Tok.Accent)
-                            Text("Ekspor WebP", color = Tok.Text)
+                            Text(
+                                if (sticker.animated) "Ekspor WebP animasi" else "Ekspor WebP",
+                                color = Tok.Text,
+                            )
                         }
                         TextButton(onClick = {
                             menuSticker = null
-                            scope.launch {
-                                val bmp = withContext(Dispatchers.IO) {
-                                    ImageOps.decodeFile(store.stickerFile(pack.id, sticker.fileName))
+                            if (sticker.animated) {
+                                shareStickerFile(
+                                    context,
+                                    store.stickerFile(pack.id, sticker.fileName),
+                                    "sstiker-${sticker.id}",
+                                )
+                            } else {
+                                scope.launch {
+                                    val bmp = withContext(Dispatchers.IO) {
+                                        ImageOps.decodeFile(store.stickerFile(pack.id, sticker.fileName))
+                                    }
+                                    if (bmp == null) toast("File stiker tidak bisa dibaca.")
+                                    else shareSticker(context, bmp, "sstiker-${sticker.id}")
                                 }
-                                if (bmp == null) toast("File stiker tidak bisa dibaca.")
-                                else shareSticker(context, bmp, "sstiker-${sticker.id}")
                             }
                         }) {
                             Icon(Icons.Filled.Share, contentDescription = null, tint = Tok.Accent)
@@ -943,6 +1117,57 @@ private fun PackDetailScreen(
             },
             onDismiss = { soundSticker = null },
             toast = toast,
+        )
+    }
+
+    pendingAnimated?.let { source ->
+        AlertDialog(
+            onDismissRequest = { pendingAnimated = null },
+            title = { Text("Paket ini statis") },
+            text = {
+                Text(
+                    "WhatsApp mewajibkan satu paket satu jenis: statis atau animasi, " +
+                        "tidak boleh campur. GIF/WebP animasi ini (${source.frames.size} frame) " +
+                        "bisa masuk ke paket animasi baru bernama \"${pack.name} Animasi\"."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingAnimated = null
+                    onAnimatedSticker(source, true)
+                }) { Text("Buat paket animasi", color = Tok.Accent) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingAnimated = null }) { Text("Batal") }
+            },
+            containerColor = Tok.Surface,
+        )
+    }
+
+    pendingStatic?.let { bmp ->
+        AlertDialog(
+            onDismissRequest = { pendingStatic = null },
+            title = { Text("Paket ini animasi") },
+            text = {
+                Text(
+                    "Gambar ini statis, sedangkan paket ini animasi dan WhatsApp " +
+                        "melarang campur. Gambar bisa dijadikan stiker animasi " +
+                        "2 frame identik supaya tetap satu jenis."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingStatic = null
+                    onAnimatedSticker(
+                        AnimSource(listOf(bmp, bmp), listOf(500, 500), "statis"),
+                        false,
+                    )
+                }) { Text("Jadikan animasi", color = Tok.Accent) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingStatic = null }) { Text("Batal") }
+            },
+            containerColor = Tok.Surface,
         )
     }
 

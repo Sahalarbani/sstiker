@@ -6,7 +6,11 @@ Editor stiker WhatsApp tanpa iklan: buat paket stiker sendiri, edit di canvas
 ## Fitur
 
 - Kelola banyak paket (nama + penulis), 3-30 stiker per paket sesuai aturan WhatsApp.
-- Import gambar lewat Photo Picker, tanpa izin storage.
+- Import gambar/GIF/WebP animasi lewat Photo Picker atau Pilih file, tanpa izin storage.
+- Stiker animasi dari GIF/WebP: pratinjau bergerak, trim, kecepatan 0.5-2x,
+  garis luar + hapus background + teks di semua frame, export animated WebP
+  512x512 <=500KB maks 10 detik. Paket animasi terpisah dari paket statis
+  (aturan WhatsApp tidak boleh campur).
 - Editor: geser/zoom/putar, layer teks, hapus background (tongkat ajaib +
   kuas), garis luar stiker, gambar bebas, bentuk, filter, undo/redo.
 - Export otomatis tepat 512x512 WebP <=100KB; tray icon 96x96 PNG <=50KB.
@@ -20,11 +24,17 @@ Editor stiker WhatsApp tanpa iklan: buat paket stiker sendiri, edit di canvas
 
 ## Catatan
 
-Stiker animasi belum ada di v1. Detail spesifikasi resmi yang dipakai ada di
-docs/PRD.md.
+Stiker animasi dari video belum ada. Detail spesifikasi resmi yang dipakai
+ada di docs/PRD.md.
 
 ## v1.0.1
 
 Perbaikan import gambar: JPG/PNG/WebP/GIF/HEIF dibaca sekali dari Photo
 Picker dengan fallback decoder dan orientasi EXIF; kalau gagal, pesannya
 menyebut sebabnya dan detailnya bisa dibagikan lewat log debug di Tentang.
+
+## v1.1.0
+
+Stiker animasi: impor GIF/WebP animasi tidak lagi jadi frame pertama saja.
+Editor animasi dengan trim/kecepatan/outline/teks, paket animasi homogen,
+encode animated WebP <=500KB dengan loop kualitas + frame-skip.

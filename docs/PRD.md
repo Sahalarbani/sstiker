@@ -14,7 +14,9 @@ untuk action `com.whatsapp.intent.action.ENABLE_STICKER_PACK`, permission signat
 `com.whatsapp.sticker.READ`, provider `com.whatsapp.provider.sticker_whitelist_check`.
 Jadi jalur masuknya API resmi, bukan inject folder/root.
 
-- Stiker tepat 512x512 px, WebP, statis <=100KB (animasi <=500KB, di luar v1).
+- Stiker tepat 512x512 px, WebP, statis <=100KB; animasi <=500KB, durasi
+  total maks 10 detik, tiap frame min 8ms, frame pertama gambar utuh,
+  animated_sticker_pack=1, tray tetap statis.
 - Paket 3-30 stiker, tidak boleh campur statis+animasi. Aplikasi 1-10 paket
   menurut spec (Sstiker editor: paket lokal boleh lebih, UI memperingatkan jujur).
 - Tray icon 96x96, maks 50KB. Rekomendasi outline 8px putih.
@@ -72,5 +74,11 @@ jujur soal ini. Jangan sarankan update WA (user melarang).
 
 ## Di luar v1 (roadmap, jangan setengah jadi)
 
-Stiker animasi dari video/GIF, hapus background AI/ML Kit, kamera,
+Stiker animasi dari video, hapus background AI/ML Kit, kamera,
 akun/cloud, trim audio dari file panjang.
+
+4. v1.1.0 animasi: decoder GIF89a + parser/mux animated WebP murni Kotlin
+   (tanpa NDK; ANMF dari ALPH+VP8/VP8L per frame, terverifikasi libwebp),
+   editor animasi (play/pause, trim, kecepatan, contain/cover, outline +
+   mask tongkat ajaib frame pertama + teks semua frame), dialog konflik
+   paket statis/animasi, gambar statis ke paket animasi jadi 2 frame identik.

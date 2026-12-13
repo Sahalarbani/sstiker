@@ -403,6 +403,73 @@ fun exportStickerToGallery(context: Context, bitmap: Bitmap, baseName: String, w
     }
 }
 
+/** Ekspor file stiker apa adanya (WebP animasi tetap bergerak). */
+fun exportStickerFileToGallery(context: Context, file: File, baseName: String): String {
+    if (!file.exists() || file.length() == 0L) return "File stiker tidak ditemukan."
+    val bytes = try {
+        file.readBytes()
+    } catch (e: Exception) {
+        return "File stiker tidak bisa dibaca."
+    }
+    return try {
+        if (Build.VERSION.SDK_INT >= 29) {
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, "$baseName.webp")
+                put(MediaStore.Images.Media.MIME_TYPE, "image/webp")
+                put(
+                    MediaStore.Images.Media.RELATIVE_PATH,
+                    Environment.DIRECTORY_PICTURES + "/Sstiker",
+                )
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+            val uri = context.contentResolver.insert(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values,
+            ) ?: return "Gagal membuat file di galeri."
+            try {
+                val output = context.contentResolver.openOutputStream(uri)
+                    ?: throw IllegalStateException("stream galeri null")
+                output.use { it.write(bytes) }
+            } catch (e: Exception) {
+                try { context.contentResolver.delete(uri, null, null) } catch (ignored: Exception) {}
+                throw e
+            }
+            values.clear()
+            values.put(MediaStore.Images.Media.IS_PENDING, 0)
+            context.contentResolver.update(uri, values, null, null)
+            "Tersimpan di galeri: Pictures/Sstiker/$baseName.webp (${formatBytes(bytes.size.toLong())})."
+        } else {
+            val dir = File(
+                context.getExternalFilesDir(Environment.DIRECTORY_PICTURES), "Sstiker",
+            ).apply { mkdirs() }
+            val dest = File(dir, "$baseName.webp")
+            dest.writeBytes(bytes)
+            "Tersimpan di ${dest.absolutePath} (${formatBytes(bytes.size.toLong())})."
+        }
+    } catch (e: Exception) {
+        DebugLog.log(context, "ekspor", "animasi gagal exception=${e.javaClass.simpleName}")
+        "Ekspor gagal: ${e.message ?: "penyimpanan bermasalah"}"
+    }
+}
+
+/** Bagikan file stiker apa adanya (WebP animasi tetap bergerak). */
+fun shareStickerFile(context: Context, file: File, baseName: String) {
+    try {
+        if (!file.exists()) return
+        val dir = File(context.cacheDir, "share").apply { mkdirs() }
+        val dest = File(dir, "$baseName.webp")
+        file.copyTo(dest, overwrite = true)
+        val uri = FileProvider.getUriForFile(context, "com.arbdevai.sstiker.fileprovider", dest)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "image/webp"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(intent, "Bagikan stiker animasi"))
+    } catch (e: Exception) {
+        DebugLog.log(context, "bagikan", "animasi gagal exception=${e.javaClass.simpleName}")
+    }
+}
+
 fun shareSticker(context: Context, bitmap: Bitmap, baseName: String) {
     try {
         val dir = File(context.cacheDir, "share").apply { mkdirs() }
@@ -464,7 +531,8 @@ fun AboutScreen(onBack: () -> Unit, toast: (String) -> Unit) {
         )
         AboutSection(
             "Batas resmi WhatsApp",
-            "Stiker tepat 512x512 WebP maks 100 KB, tray icon 96x96 maks 50 KB, " +
+            "Stiker tepat 512x512 WebP maks 100 KB (animasi maks 500 KB / 10 detik), " +
+                "tray icon 96x96 maks 50 KB, " +
                 "paket 3-30 stiker, tag emoji maks 3 per stiker, suara maks 1 MB / " +
                 "10 detik. Sstiker mengompres dan memvalidasi otomatis; kalau gagal, " +
                 "pesannya ditampilkan apa adanya.",
@@ -480,9 +548,18 @@ fun AboutScreen(onBack: () -> Unit, toast: (String) -> Unit) {
                 "ke WhatsApp, ketuk stikernya, kirim ke chat.",
         )
         AboutSection(
+            "Stiker animasi (GIF)",
+            "Impor GIF atau WebP animasi lewat Gambar/GIF atau Pilih file, lalu " +
+                "atur trim, kecepatan, garis luar, hapus background, dan teks di " +
+                "editor animasi. Paket animasi terpisah dari paket statis karena " +
+                "WhatsApp melarang campur dalam satu paket. Batasnya animated " +
+                "WebP 512x512 maks 500 KB dan maks 10 detik; Sstiker menurunkan " +
+                "kualitas dan melewati frame otomatis bila terlalu besar.",
+        )
+        AboutSection(
             "Yang belum ada",
-            "Stiker animasi dari video/GIF dan hapus background AI belum ada di v1; " +
-                "itu roadmap berikutnya, bukan setengah jadi. Hapus background sekarang " +
+            "Stiker animasi dari video dan hapus background AI belum ada; " +
+                "itu roadmap berikutnya, bukan setengah jadi. Hapus background " +
                 "memakai tongkat ajaib + kuas manual.",
         )
         Text("Pembaruan", style = MaterialTheme.typography.titleSmall, color = Tok.Text)

@@ -85,3 +85,14 @@
   pack.animated + sticker.animated/frames/durationMs kompatibel mundur
   (data lama = statis), provider animated_sticker_pack, validasi homogen +
   ukuran per jenis. UI editor animasi menyusul Bagian 2 v1.1.0.
+- 2026-12-14 Bagian 2 v1.1.0 UI animasi: import GIF/WebP animasi (Photo
+  Picker + Pilih file OpenDocument image/*), paket kosong jadi animasi,
+  konflik statis<->animasi lewat dialog (paket animasi baru / 2 frame
+  identik), badge ANIMASI, editor animasi (play/pause, trim detik,
+  kecepatan 0.5-2x, contain/cover, outline per frame, mask tongkat ajaib
+  frame pertama untuk semua frame, teks/emoji semua frame, perkiraan
+  ukuran, progres encode, gagal tetap di editor), thumbnail frame pertama
+  + label frame/durasi (ringan Helio G35), ekspor/bagikan WebP animasi apa
+  adanya, tray frame pertama, Tentang diperbarui. CI Bagian 1 run
+  49152313918 merah hanya assertEquals Long di GifDecoderTest (compile
+  utama lolos), diperbaiki di commit v1.1.0 ini.
