@@ -105,3 +105,26 @@
   Belum terbukti di HP: update in-app, impor GIF user yang sama, simpan,
   tambah paket animasi ke WA, bergerak di tray + terkirim, suara di paket
   animasi, rasa editor Helio G35.
+- 2026-12-14 REDESIGN B Bagian 1 (Gelap Premium, mockup B pilihan user):
+  commit b71990f, CI run 49180606379 HIJAU (unit test + assembleRelease
+  signed, TANPA publish rilis; versionName/APP_VERSION tetap 1.1.0,
+  signature sama). Isi: token B di Theme.kt (bg #0F0F0F, surface #1A1A1A,
+  surface2 #222222, border #2A2A2A, teks #F5F5F5, muted #9E9E9E, aksen
+  #25D366 hanya aksi utama+terpilih; spasi 4/8/12/16/24/32, margin 16,
+  radius kartu 20 / kecil 16 / thumbnail 14, tombol pill, 6 level teks),
+  komponen bersama Ui.kt (PrimaryButton, NeutralButton, AppIconButton,
+  SectionTitle, SmallBadge, StatusText, MenuRow, SegmentedControl,
+  CompactSlider custom track 4dp thumb 18dp label+nilai sejajar),
+  Beranda (header ringkas, kartu paket satu lapis + badge Animasi/Statis
+  netral + status WA teks, menu duplikat/hapus, Paket baru hijau pill,
+  empty state), Detail paket (meta satu baris, status WA teks, tray
+  ringkas + Ganti neutral, Tambah ke WhatsApp satu-satunya hijau penuh,
+  Gambar/GIF + Pilih file neutral, grid 3 kolom gap 12, meta thumbnail
+  satu baris "34 frame · 2,1 dtk · 364KB", menu stiker lengkap netral),
+  dialog paket + dialog di Detail disamakan surface/tombolnya.
+  Audit hardcoded: MainActivity dp3/offscale2 -> dp0/offscale0/sp0;
+  Ui.kt baru dp0/sp0; Theme sp7 -> sp6 (6 level), dp7/offscale1 ->
+  dp23/offscale2 (14 ThumbRadius + 18 SliderThumb, token bernama).
+  Belum terbukti di HP: tampilan Beranda/Detail hasil redesign.
+  Bagian 2 menyusul: editor statis/animasi + dialog lain + hapus garis
+  luar animasi (lag laporan user) + rilis v1.2.0.
