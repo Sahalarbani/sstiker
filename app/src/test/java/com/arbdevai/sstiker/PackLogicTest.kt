@@ -88,8 +88,8 @@ class PackLogicTest {
     fun sampleSizeDecode() {
         assertEquals(1, computeSampleSize(800, 600, 1024))
         assertEquals(2, computeSampleSize(2048, 1024, 1024))
-        assertEquals(4, computeSampleSize(4000, 3000, 1024))
-        assertEquals(8, computeSampleSize(8000, 100, 1024))
+        assertEquals(2, computeSampleSize(4000, 3000, 1024)) // hasil 2000, lalu downscale tepat ke 1024
+        assertEquals(4, computeSampleSize(8000, 100, 1024))
         // dimensi tidak valid (bounds -1 dari format tidak dikenal): sample 1
         assertEquals(1, computeSampleSize(-1, -1, 1024))
         assertEquals(1, computeSampleSize(0, 0, 512))
