@@ -96,3 +96,12 @@
   adanya, tray frame pertama, Tentang diperbarui. CI Bagian 1 run
   49152313918 merah hanya assertEquals Long di GifDecoderTest (compile
   utama lolos), diperbaiki di commit v1.1.0 ini.
+- 2026-12-14 v1.1.0 SELESAI: commit fa62dc9 (Bagian 1, CI 49152313918 merah
+  assertEquals Long test) + e15515b (Bagian 2 UI, CI 49152632520 merah
+  assert yang sama baris xor) + 257138c perbaikan, CI 49152923375 HIJAU
+  (unit test GIF/WebP/anim logic + verifikasi animated WebP libwebp +
+  assembleRelease signed + publish), rilis v1.1.0 APK 1.365.244 byte
+  (naik 32.770 byte dari v1.0.1, tanpa native lib/ABI baru, signature sama).
+  Belum terbukti di HP: update in-app, impor GIF user yang sama, simpan,
+  tambah paket animasi ke WA, bergerak di tray + terkirim, suara di paket
+  animasi, rasa editor Helio G35.
