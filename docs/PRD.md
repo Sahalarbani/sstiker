@@ -47,11 +47,14 @@ Jadi jalur masuknya API resmi, bukan inject folder/root.
 Repo resmi sekarang mendukung suara opsional per stiker: kolom
 `sticker_sound_file_name`, file diserve lewat `stickers_asset/<pack_id>/<sound_file>`,
 format .opus (Ogg Opus, direkomendasikan) atau .m4a (AAC tanpa edit list),
-maks 1MB, maks 10 detik, mono dinormalisasi dianjurkan. Bunyi butuh WhatsApp
-Android >= 2.26.48.10; WA lebih lama mengabaikan suara dan tetap menambahkan
-paket tanpa suara. WA user 2.26.46.82: paket tetap masuk, suara belum bunyi di
-HP user; penerima dengan WA baru bisa dengar. UI wajib jujur soal ini.
-Jangan sarankan update WA (user melarang).
+maks 1MB, maks 10 detik, mono dinormalisasi dianjurkan. Dokumen resmi menyebut
+bunyi suara paket butuh WhatsApp Android >= 2.26.48.10; WA lebih lama
+mengabaikan suara paket dan tetap menambahkan paketnya. KOREKSI user
+2026-12-14: stiker suara native SUDAH bunyi normal di WA user 2.26.46.82 saat
+dikirim dan diterima, jadi jangan klaim suara paket pasti tidak bunyi di HP
+user; apakah suara paket Sstiker bunyi di versi itu belum terbukti sampai
+dites langsung (buat paket bersuara, tambah ke WA, ketuk, kirim). UI wajib
+jujur soal ini. Jangan sarankan update WA (user melarang).
 
 ## Bagian
 

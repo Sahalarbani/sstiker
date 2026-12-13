@@ -1,0 +1,537 @@
+package com.arbdevai.sstiker
+
+import android.Manifest
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.media.MediaPlayer
+import android.media.MediaRecorder
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.text.BreakIterator
+
+/** Pecah tag emoji: pisah spasi, atau per grafem bila tanpa spasi. Maks 3. */
+fun parseEmojiTags(raw: String): List<String> {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return emptyList()
+    val bySpace = trimmed.split(Regex("\\s+")).filter { it.isNotEmpty() }
+    if (bySpace.size > 1) return bySpace.take(WaSpec.EMOJI_MAX)
+    val iterator = BreakIterator.getCharacterInstance()
+    iterator.setText(trimmed)
+    val out = mutableListOf<String>()
+    var start = iterator.first()
+    var end = iterator.next()
+    while (end != BreakIterator.DONE && out.size < WaSpec.EMOJI_MAX) {
+        out.add(trimmed.substring(start, end))
+        start = end
+        end = iterator.next()
+    }
+    return out
+}
+
+@Composable
+fun EmojiTagDialog(
+    initial: List<String>,
+    onDismiss: () -> Unit,
+    onSave: (List<String>) -> Unit,
+) {
+    var text by remember { mutableStateOf(initial.joinToString(" ")) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Tag emoji") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(Tok.GapS)) {
+                Text(
+                    "Maksimal ${WaSpec.EMOJI_MAX} emoji. Tag ini membantu stiker ditemukan " +
+                        "lewat pencarian emoji di WhatsApp.",
+                    style = MaterialTheme.typography.bodySmall, color = Tok.Muted,
+                )
+                OutlinedTextField(
+                    value = text, onValueChange = { text = it },
+                    label = { Text("Emoji, pisahkan spasi") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(parseEmojiTags(text)) }) {
+                Text("Simpan", color = Tok.Accent)
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } },
+        containerColor = Tok.Surface,
+    )
+}
+
+@Composable
+fun SoundDialog(
+    pack: StickerPack,
+    sticker: StickerItem,
+    store: PackStore,
+    onChanged: (StickerItem) -> Unit,
+    onDismiss: () -> Unit,
+    toast: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var current by remember(sticker.id) { mutableStateOf(sticker) }
+    var player by remember { mutableStateOf<MediaPlayer?>(null) }
+    var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
+    var recordFile by remember { mutableStateOf<File?>(null) }
+    var recordSeconds by remember { mutableIntStateOf(0) }
+    var recording by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            player?.release()
+            try { recorder?.stop() } catch (e: Exception) { /* sudah berhenti */ }
+            recorder?.release()
+        }
+    }
+
+    fun stopPlayer() {
+        player?.stop(); player?.release(); player = null
+    }
+
+    fun applySound(info: SoundInfo) {
+        val updated = current.copy(
+            soundFileName = "sound_${current.id}.${info.extension}",
+            soundSizeBytes = info.sizeBytes,
+            soundDurationMs = info.durationMs,
+        )
+        current = updated
+        onChanged(updated)
+    }
+
+    val importPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                try {
+                    val info = withContext(Dispatchers.IO) {
+                        SoundOps.importSound(context, uri, store.packDir(pack.id), current.id)
+                    }
+                    applySound(info)
+                    toast("Suara terpasang: ${formatBytes(info.sizeBytes)}, " +
+                        "${(info.durationMs + 999) / 1000} detik.")
+                } catch (e: Exception) {
+                    toast(e.message ?: "Import suara gagal.")
+                }
+            }
+        }
+    }
+
+    fun startRecording() {
+        val dir = store.packDir(pack.id).apply { mkdirs() }
+        val file = File(dir, "sound_${current.id}_rec.m4a")
+        try {
+            @Suppress("DEPRECATION")
+            val rec = MediaRecorder().apply {
+                setAudioSource(MediaRecorder.AudioSource.MIC)
+                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                setAudioEncodingBitRate(64_000)
+                setAudioSamplingRate(44_100)
+                setAudioChannels(1)
+                setMaxDuration(WaSpec.SOUND_MAX_MS.toInt())
+                setOutputFile(file.absolutePath)
+                prepare()
+                start()
+            }
+            recorder = rec
+            recordFile = file
+            recording = true
+            recordSeconds = 0
+            scope.launch {
+                while (recording && recordSeconds < 10) {
+                    delay(1000)
+                    if (recording) recordSeconds++
+                }
+                if (recording) stopRecording(context, store, pack, current,
+                    recorder, recordFile, { recorder = null; recording = false },
+                    { applySound(it) }, toast)
+            }
+        } catch (e: Exception) {
+            toast("Rekam gagal: ${e.message}")
+        }
+    }
+
+    val micPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) startRecording()
+        else toast("Izin mikrofon ditolak; rekam suara tidak bisa jalan.")
+    }
+
+    AlertDialog(
+        onDismissRequest = { stopPlayer(); onDismiss() },
+        title = { Text("Suara stiker") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(Tok.GapS)) {
+                Text(
+                    "Opsional. Format .opus atau .m4a, maks 1 MB dan 10 detik. " +
+                        "Dokumen resmi WhatsApp menyebut suara paket butuh WhatsApp " +
+                        "${WaSpec.SOUND_MIN_WA} ke atas dan versi lama mengabaikan suara " +
+                        "paketnya; tapi pemutar stiker suara di banyak HP sudah jalan, " +
+                        "jadi buktikan saja di HP kamu: tambah paket, ketuk stikernya.",
+                    style = MaterialTheme.typography.bodySmall, color = Tok.Muted,
+                )
+                val soundName = current.soundFileName
+                if (soundName != null) {
+                    Text(
+                        "Terpasang: $soundName - ${formatBytes(current.soundSizeBytes)} - " +
+                            "${(current.soundDurationMs + 999) / 1000} detik",
+                        style = MaterialTheme.typography.bodyMedium, color = Tok.Text,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(Tok.GapS)) {
+                        OutlinedButton(
+                            onClick = {
+                                stopPlayer()
+                                try {
+                                    player = MediaPlayer().apply {
+                                        setDataSource(
+                                            store.stickerFile(pack.id, soundName).absolutePath
+                                        )
+                                        prepare()
+                                        start()
+                                    }
+                                } catch (e: Exception) {
+                                    toast("Pratinjau gagal: ${e.message}")
+                                }
+                            },
+                            shape = RoundedCornerShape(Tok.RadiusS),
+                        ) {
+                            Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Tok.Accent)
+                            Text("Putar", color = Tok.Accent)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                stopPlayer()
+                                store.stickerFile(pack.id, soundName).delete()
+                                val updated = current.copy(
+                                    soundFileName = null, soundSizeBytes = 0, soundDurationMs = 0,
+                                )
+                                current = updated
+                                onChanged(updated)
+                                toast("Suara dihapus.")
+                            },
+                            shape = RoundedCornerShape(Tok.RadiusS),
+                        ) {
+                            Icon(Icons.Filled.Delete, contentDescription = null, tint = Tok.Danger)
+                            Text("Hapus", color = Tok.Danger)
+                        }
+                    }
+                } else {
+                    Text("Belum ada suara.", style = MaterialTheme.typography.bodyMedium,
+                        color = Tok.Muted)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(Tok.GapS)) {
+                    OutlinedButton(
+                        onClick = {
+                            importPicker.launch(arrayOf("audio/ogg", "audio/opus", "audio/mp4", "audio/*"))
+                        },
+                        shape = RoundedCornerShape(Tok.RadiusS),
+                    ) {
+                        Icon(Icons.Filled.UploadFile, contentDescription = null, tint = Tok.Accent)
+                        Text("Import", color = Tok.Accent)
+                    }
+                    if (recording) {
+                        Button(
+                            onClick = {
+                                stopRecording(context, store, pack, current,
+                                    recorder, recordFile,
+                                    { recorder = null; recording = false },
+                                    { applySound(it) }, toast)
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Tok.Danger, contentColor = Tok.Text),
+                            shape = RoundedCornerShape(Tok.RadiusS),
+                        ) {
+                            Icon(Icons.Filled.Stop, contentDescription = null)
+                            Text("Stop ($recordSeconds/10 dtk)")
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = { micPermission.launch(Manifest.permission.RECORD_AUDIO) },
+                            shape = RoundedCornerShape(Tok.RadiusS),
+                        ) {
+                            Icon(Icons.Filled.Mic, contentDescription = null, tint = Tok.Accent)
+                            Text("Rekam", color = Tok.Accent)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { stopPlayer(); onDismiss() }) { Text("Tutup") }
+        },
+        containerColor = Tok.Surface,
+    )
+}
+
+private fun stopRecording(
+    context: Context, store: PackStore, pack: StickerPack, sticker: StickerItem,
+    recorder: MediaRecorder?, recordFile: File?,
+    onStopped: () -> Unit, onSound: (SoundInfo) -> Unit, toast: (String) -> Unit,
+) {
+    try {
+        recorder?.stop()
+    } catch (e: Exception) {
+        toast("Rekaman terlalu pendek atau gagal.")
+    }
+    recorder?.release()
+    onStopped()
+    val file = recordFile ?: return
+    val info = SoundOps.probeFile(file)
+    if (info == null) {
+        file.delete()
+        toast("Rekaman tidak valid (maks 1 MB / 10 detik).")
+        return
+    }
+    val dest = File(store.packDir(pack.id), "sound_${sticker.id}.m4a")
+    File(store.packDir(pack.id), "sound_${sticker.id}.opus").delete()
+    if (dest.exists()) dest.delete()
+    file.renameTo(dest)
+    onSound(SoundInfo("m4a", dest.length(), info.durationMs))
+    toast("Suara rekaman terpasang.")
+    @Suppress("UNUSED_EXPRESSION") context
+}
+
+/** Ekspor stiker tunggal ke galeri (Pictures/Sstiker), tanpa izin storage. */
+fun exportStickerToGallery(context: Context, bitmap: Bitmap, baseName: String, webp: Boolean): String {
+    val ext = if (webp) "webp" else "png"
+    val mime = if (webp) "image/webp" else "image/png"
+    val bytes = if (webp) {
+        ImageOps.encodeStickerWebp(bitmap)?.bytes
+            ?: return "Gagal: tidak bisa dikompres ke <=100 KB."
+    } else {
+        ImageOps.encodePng(bitmap)
+    }
+    val values = ContentValues().apply {
+        put(MediaStore.Images.Media.DISPLAY_NAME, "$baseName.$ext")
+        put(MediaStore.Images.Media.MIME_TYPE, mime)
+        if (Build.VERSION.SDK_INT >= 29) {
+            put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Sstiker")
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+    }
+    val uri = context.contentResolver.insert(
+        MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values,
+    ) ?: return "Gagal membuat file di galeri."
+    context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+        ?: return "Gagal menulis ke galeri."
+    if (Build.VERSION.SDK_INT >= 29) {
+        values.clear()
+        values.put(MediaStore.Images.Media.IS_PENDING, 0)
+        context.contentResolver.update(uri, values, null, null)
+    }
+    return "Tersimpan di galeri: Pictures/Sstiker/$baseName.$ext (${formatBytes(bytes.size.toLong())})."
+}
+
+fun shareSticker(context: Context, bitmap: Bitmap, baseName: String) {
+    val dir = File(context.cacheDir, "share").apply { mkdirs() }
+    val file = File(dir, "$baseName.png")
+    file.writeBytes(ImageOps.encodePng(bitmap))
+    val uri = FileProvider.getUriForFile(context, "com.arbdevai.sstiker.fileprovider", file)
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "image/png"
+        putExtra(Intent.EXTRA_STREAM, uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    context.startActivity(Intent.createChooser(intent, "Bagikan stiker"))
+}
+
+@Composable
+fun AboutScreen(onBack: () -> Unit, toast: (String) -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var checking by remember { mutableStateOf(false) }
+    var update by remember { mutableStateOf<UpdateInfo?>(null) }
+    var progress by remember { mutableIntStateOf(-1) }
+    var downloaded by remember { mutableStateOf<File?>(null) }
+    var status by remember { mutableStateOf<String?>(null) }
+
+    Column(
+        Modifier.fillMaxSize().padding(Tok.Margin)
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(Tok.Gap),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.Filled.ArrowBack, contentDescription = "Kembali", tint = Tok.Text)
+            }
+            Text("Tentang Sstiker", style = MaterialTheme.typography.titleMedium, color = Tok.Text)
+        }
+        Text(
+            "Versi ${BuildConfig.VERSION_NAME}. Editor stiker WhatsApp tanpa iklan.",
+            style = MaterialTheme.typography.bodyMedium, color = Tok.Muted,
+        )
+        AboutSection(
+            "Cara tambah ke WhatsApp",
+            "Buat paket, isi 3-30 stiker, ketuk \"Tambah ke WhatsApp\", lalu konfirmasi " +
+                "di dialog WhatsApp. Paket masuk lewat API resmi WhatsApp, bukan " +
+                "menyuntik folder. Status \"Sudah di WhatsApp\" dibaca dari whitelist resmi.",
+        )
+        AboutSection(
+            "Batas resmi WhatsApp",
+            "Stiker tepat 512x512 WebP maks 100 KB, tray icon 96x96 maks 50 KB, " +
+                "paket 3-30 stiker, tag emoji maks 3 per stiker, suara maks 1 MB / " +
+                "10 detik. Sstiker mengompres dan memvalidasi otomatis; kalau gagal, " +
+                "pesannya ditampilkan apa adanya.",
+        )
+        AboutSection(
+            "Suara stiker",
+            "Tiap stiker bisa punya suara .opus/.m4a (import atau rekam maks 10 detik). " +
+                "Dokumen resmi WhatsApp menyebut suara dari paket pihak ketiga butuh " +
+                "WhatsApp ${WaSpec.SOUND_MIN_WA} ke atas dan versi lama mengabaikan " +
+                "suaranya (paketnya tetap masuk). Tapi stiker suara native sudah bunyi " +
+                "di banyak HP versi lebih lama, jadi apakah suara paket Sstiker bunyi " +
+                "di HP kamu belum terbukti sampai dites: buat paket bersuara, tambah " +
+                "ke WhatsApp, ketuk stikernya, kirim ke chat.",
+        )
+        AboutSection(
+            "Yang belum ada",
+            "Stiker animasi dari video/GIF dan hapus background AI belum ada di v1; " +
+                "itu roadmap berikutnya, bukan setengah jadi. Hapus background sekarang " +
+                "memakai tongkat ajaib + kuas manual.",
+        )
+        Text("Pembaruan", style = MaterialTheme.typography.titleSmall, color = Tok.Text)
+        status?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = Tok.Muted)
+        }
+        if (progress in 0..100) {
+            LinearProgressIndicator(
+                progress = { progress / 100f },
+                color = Tok.Accent, trackColor = Tok.Surface2,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Text("Mengunduh $progress%", style = MaterialTheme.typography.bodySmall,
+                color = Tok.Muted)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(Tok.GapS)) {
+            OutlinedButton(
+                onClick = {
+                    checking = true
+                    status = "Mengecek GitHub Releases..."
+                    scope.launch {
+                        val info = withContext(Dispatchers.IO) {
+                            try {
+                                Updater.checkLatest(BuildConfig.VERSION_NAME)
+                            } catch (e: Exception) {
+                                null
+                            }
+                        }
+                        checking = false
+                        update = info
+                        status = if (info == null) {
+                            "Sudah versi terbaru (atau jaringan gagal)."
+                        } else {
+                            "Update v${info.version} tersedia (${formatBytes(info.sizeBytes)})."
+                        }
+                    }
+                },
+                enabled = !checking,
+                shape = RoundedCornerShape(Tok.RadiusS),
+            ) { Text("Cek update", color = Tok.Accent) }
+            update?.let { info ->
+                if (downloaded == null) {
+                    Button(
+                        onClick = {
+                            progress = 0
+                            scope.launch {
+                                try {
+                                    val file = withContext(Dispatchers.IO) {
+                                        Updater.downloadAndVerify(context, info) { p ->
+                                            progress = p
+                                        }
+                                    }
+                                    downloaded = file
+                                    progress = -1
+                                    status = "APK v${info.version} terunduh dan terverifikasi " +
+                                        "(package, versi, signature cocok)."
+                                } catch (e: Exception) {
+                                    progress = -1
+                                    status = e.message ?: "Unduhan gagal."
+                                }
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Tok.Accent, contentColor = Tok.OnAccent),
+                        shape = RoundedCornerShape(Tok.RadiusS),
+                    ) { Text("Unduh v${info.version}") }
+                } else {
+                    Button(
+                        onClick = {
+                            try {
+                                Updater.install(context, downloaded!!)
+                            } catch (e: Exception) {
+                                toast(e.message ?: "Install gagal.")
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Tok.Accent, contentColor = Tok.OnAccent),
+                        shape = RoundedCornerShape(Tok.RadiusS),
+                    ) { Text("Pasang update") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AboutSection(title: String, body: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(title, style = MaterialTheme.typography.titleSmall, color = Tok.Text)
+        Text(body, style = MaterialTheme.typography.bodySmall, color = Tok.Muted)
+    }
+}

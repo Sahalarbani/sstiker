@@ -1,0 +1,106 @@
+package com.arbdevai.sstiker
+
+import android.content.Context
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.provider.OpenableColumns
+import java.io.File
+
+data class SoundInfo(val extension: String, val sizeBytes: Long, val durationMs: Long)
+
+/** Validasi suara murni dari metadata: null = lolos. Di-unit-test. */
+fun validateSound(extension: String, sizeBytes: Long, durationMs: Long): String? {
+    if (extension != "opus" && extension != "m4a") {
+        return "Format harus .opus atau .m4a (yang dipilih .$extension)."
+    }
+    if (sizeBytes <= 0) return "File suara kosong."
+    if (sizeBytes > WaSpec.SOUND_MAX_BYTES) {
+        return "Suara ${formatBytes(sizeBytes)}, batas WhatsApp 1 MB."
+    }
+    if (durationMs <= 0) return "Durasi suara tidak terbaca; file mungkin rusak."
+    if (durationMs > WaSpec.SOUND_MAX_MS) {
+        return "Suara ${(durationMs + 999) / 1000} detik, batas WhatsApp 10 detik."
+    }
+    return null
+}
+
+object SoundOps {
+
+    fun displayName(context: Context, uri: Uri): String {
+        context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (idx >= 0 && cursor.moveToFirst()) return cursor.getString(idx) ?: ""
+        }
+        return uri.lastPathSegment ?: ""
+    }
+
+    /**
+     * Import file audio: cek ekstensi = format asli (mime dari retriever),
+     * ukuran <=1MB, durasi <=10 detik. Sukses: file tersalin ke [destDir]
+     * sebagai sound_<stickerId>.<ext>. Gagal: IllegalStateException jujur.
+     */
+    fun importSound(context: Context, uri: Uri, destDir: File, stickerId: String): SoundInfo {
+        val name = displayName(context, uri)
+        val ext = name.substringAfterLast('.', "").lowercase()
+        val retriever = MediaMetadataRetriever()
+        val durationMs: Long
+        val mime: String?
+        try {
+            retriever.setDataSource(context, uri)
+            durationMs = retriever.extractMetadata(
+                MediaMetadataRetriever.METADATA_KEY_DURATION
+            )?.toLongOrNull() ?: 0L
+            mime = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE)
+        } catch (e: Exception) {
+            throw IllegalStateException("File audio tidak bisa dibaca: ${e.message}")
+        } finally {
+            retriever.release()
+        }
+        // Ekstensi wajib sama dengan format aslinya (aturan resmi WhatsApp).
+        val formatOk = when (ext) {
+            "opus" -> mime == "audio/ogg" || mime == "audio/opus" || mime == "application/ogg"
+            "m4a" -> mime == "audio/mp4" || mime == "audio/m4a" || mime == "audio/x-m4a"
+            else -> false
+        }
+        if (!formatOk) {
+            throw IllegalStateException(
+                "Ekstensi .$ext tidak sama dengan format aslinya (${mime ?: "tidak dikenal"}). " +
+                    "WhatsApp menolak yang begitu."
+            )
+        }
+        destDir.mkdirs()
+        val tmp = File(destDir, "sound_${stickerId}_tmp.$ext")
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            tmp.outputStream().use { input.copyTo(it) }
+        } ?: throw IllegalStateException("File audio tidak bisa dibuka.")
+        val error = validateSound(ext, tmp.length(), durationMs)
+        if (error != null) {
+            tmp.delete()
+            throw IllegalStateException(error)
+        }
+        val dest = File(destDir, "sound_$stickerId.$ext")
+        // Hapus suara lama format lain supaya tidak ada file yatim.
+        listOf("opus", "m4a").forEach { e ->
+            if (e != ext) File(destDir, "sound_$stickerId.$e").delete()
+        }
+        tmp.renameTo(dest)
+        return SoundInfo(ext, dest.length(), durationMs)
+    }
+
+    fun probeFile(file: File): SoundInfo? {
+        val ext = file.extension.lowercase()
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(file.absolutePath)
+            val durationMs = retriever.extractMetadata(
+                MediaMetadataRetriever.METADATA_KEY_DURATION
+            )?.toLongOrNull() ?: 0L
+            if (validateSound(ext, file.length(), durationMs) != null) null
+            else SoundInfo(ext, file.length(), durationMs)
+        } catch (e: Exception) {
+            null
+        } finally {
+            retriever.release()
+        }
+    }
+}

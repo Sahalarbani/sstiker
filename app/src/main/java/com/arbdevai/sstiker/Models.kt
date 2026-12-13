@@ -38,6 +38,7 @@ data class StickerPack(
     var publisher: String,
     var imageDataVersion: Int = 1,
     var trayFileName: String = "tray.png",
+    var trayAuto: Boolean = true,
     val stickers: MutableList<StickerItem> = mutableListOf(),
     val createdAt: Long = System.currentTimeMillis(),
 )
@@ -117,6 +118,7 @@ class PackStore(private val filesDir: File) {
                         publisher = o.optString("publisher"),
                         imageDataVersion = o.optInt("version", 1),
                         trayFileName = o.optString("tray", "tray.png"),
+                        trayAuto = o.optBoolean("trayAuto", true),
                         stickers = stickers,
                         createdAt = o.optLong("createdAt"),
                     )
@@ -152,6 +154,7 @@ class PackStore(private val filesDir: File) {
                     .put("publisher", p.publisher)
                     .put("version", p.imageDataVersion)
                     .put("tray", p.trayFileName)
+                    .put("trayAuto", p.trayAuto)
                     .put("createdAt", p.createdAt)
                     .put("stickers", sArr)
             )

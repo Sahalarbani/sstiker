@@ -10,3 +10,8 @@
   2.26.46.82 user; suara paket Sstiker belum terbukti bunyi/tidak di versi
   itu (dokumen resmi menyebut butuh >=2.26.48.10) - jangan klaim pasti
   tidak bunyi; masuk daftar tes manual.
+- 2026-12-14 Bagian 2 v0.2.0 SELESAI: commit 35e1600, CI run 49148370879
+  hijau, rilis https://github.com/Sahalarbani/sstiker/releases/tag/v0.2.0
+  Editor lengkap: layer teks (stroke/font/pill), tongkat ajaib flood-fill +
+  kuas hapus/pulihkan, outline alpha mask, gambar bebas, bentuk + mask,
+  tempelan, filter/flip/putar 90, undo/redo 15 snapshot.

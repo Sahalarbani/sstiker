@@ -49,6 +49,31 @@ class PackLogicTest {
     }
 
     @Test
+    fun semVerNumerik() {
+        assertTrue(compareSemVer("v1.0.0", "0.2.0") > 0)
+        assertTrue(compareSemVer("0.10.0", "0.9.9") > 0)
+        assertEquals(0, compareSemVer("1.0.0", "v1.0.0"))
+        assertTrue(compareSemVer("0.1.0", "1.0.0") < 0)
+    }
+
+    @Test
+    fun validasiSuara() {
+        assertNull(validateSound("opus", 50_000, 3_000))
+        assertNull(validateSound("m4a", 1024 * 1024, 10_000))
+        assertNotNull(validateSound("mp3", 50_000, 3_000))
+        assertNotNull(validateSound("opus", 1024 * 1024 + 1, 3_000))
+        assertNotNull(validateSound("m4a", 50_000, 10_001))
+        assertNotNull(validateSound("opus", 0, 3_000))
+    }
+
+    @Test
+    fun tagEmojiMaksTiga() {
+        assertEquals(3, parseEmojiTags("a b c d").size)
+        assertEquals(0, parseEmojiTags("  ").size)
+        assertEquals(listOf("x"), parseEmojiTags("x"))
+    }
+
+    @Test
     fun loopKualitasWebp() {
         val steps = webpQualitySteps()
         assertEquals(steps.sortedDescending(), steps)

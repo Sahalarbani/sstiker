@@ -12,9 +12,10 @@ Editor stiker WhatsApp tanpa iklan: buat paket stiker sendiri, edit di canvas
 - Export otomatis tepat 512x512 WebP <=100KB; tray icon 96x96 PNG <=50KB.
 - Tambah ke WhatsApp dan WhatsApp Business; status paket terbaca dari
   whitelist resmi WhatsApp.
-- Suara per stiker opsional (.opus/.m4a, maks 1MB/10 detik). Bunyi butuh
-  WhatsApp Android 2.26.48.10 ke atas; versi lama tetap menerima paketnya,
-  suaranya saja yang diabaikan.
+- Suara per stiker opsional (.opus/.m4a, maks 1MB/10 detik; import atau rekam).
+  Dokumen resmi WhatsApp menyebut suara paket butuh WhatsApp 2.26.48.10 ke
+  atas dan versi lama mengabaikan suaranya (paket tetap masuk) - tapi stiker
+  suara native terbukti bunyi di WA 2.26.46.82, jadi tes langsung di HP kamu.
 - Update aplikasi dari GitHub Releases.
 
 ## Catatan
