@@ -166,3 +166,49 @@ class PackStore(private val filesDir: File) {
         packDir(packId).deleteRecursively()
     }
 }
+
+/** Jarak warna: selisih kanal terbesar (alpha diabaikan kecuali transparan). */
+fun colorDistance(a: Int, b: Int): Int {
+    val dr = kotlin.math.abs(((a shr 16) and 0xFF) - ((b shr 16) and 0xFF))
+    val dg = kotlin.math.abs(((a shr 8) and 0xFF) - ((b shr 8) and 0xFF))
+    val db = kotlin.math.abs((a and 0xFF) - (b and 0xFF))
+    return maxOf(dr, dg, db)
+}
+
+/**
+ * Flood-fill murni (tongkat ajaib): mask piksel terhubung dari titik awal
+ * yang jarak warnanya ke warna awal <= tolerance. Di-unit-test di JVM.
+ */
+fun floodFillMask(
+    pixels: IntArray, width: Int, height: Int,
+    startX: Int, startY: Int, tolerance: Int,
+): BooleanArray {
+    val mask = BooleanArray(width * height)
+    if (startX !in 0 until width || startY !in 0 until height) return mask
+    val target = pixels[startY * width + startX]
+    if ((target ushr 24) == 0) return mask
+    val stack = ArrayDeque<Int>()
+    val start = startY * width + startX
+    stack.addLast(start)
+    mask[start] = true
+    while (stack.isNotEmpty()) {
+        val idx = stack.removeLast()
+        val x = idx % width
+        val y = idx / width
+        val neighbors = intArrayOf(
+            if (x > 0) idx - 1 else -1,
+            if (x < width - 1) idx + 1 else -1,
+            if (y > 0) idx - width else -1,
+            if (y < height - 1) idx + width else -1,
+        )
+        for (n in neighbors) {
+            if (n < 0 || mask[n]) continue
+            val p = pixels[n]
+            if ((p ushr 24) != 0 && colorDistance(p, target) <= tolerance) {
+                mask[n] = true
+                stack.addLast(n)
+            }
+        }
+    }
+    return mask
+}

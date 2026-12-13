@@ -27,6 +27,28 @@ class PackLogicTest {
     }
 
     @Test
+    fun floodFillTongkatAjaib() {
+        // 4x4: latar putih, kotak merah 2x2 di tengah
+        val white = 0xFFFFFFFF.toInt()
+        val red = 0xFFFF0000.toInt()
+        val px = IntArray(16) { white }
+        px[5] = red; px[6] = red; px[9] = red; px[10] = red
+        val mask = floodFillMask(px, 4, 4, 0, 0, 10)
+        assertEquals(12, mask.count { it })
+        assertFalse(mask[5])
+        // toleransi besar menelan merah juga
+        val mask2 = floodFillMask(px, 4, 4, 0, 0, 255)
+        assertEquals(16, mask2.count { it })
+        // mulai dari transparan: kosong
+        px[0] = 0
+        assertEquals(0, floodFillMask(px, 4, 4, 0, 0, 10).count { it })
+        // di luar batas: kosong
+        assertEquals(0, floodFillMask(px, 4, 4, 9, 9, 10).count { it })
+        assertEquals(0, colorDistance(white, white))
+        assertEquals(255, colorDistance(white, red))
+    }
+
+    @Test
     fun loopKualitasWebp() {
         val steps = webpQualitySteps()
         assertEquals(steps.sortedDescending(), steps)

@@ -2,47 +2,97 @@ package com.arbdevai.sstiker
 
 import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.OpenWith
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.Redo
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.hypot
 
-/** Render komposit editor ke bitmap 512x512 final. */
+/** Render bitmap dasar 512 dengan transform geser/zoom/putar. */
 fun renderEditorBitmap(
     base: Bitmap,
     offsetX: Float, offsetY: Float, scale: Float, rotationDeg: Float,
@@ -83,6 +133,27 @@ fun Checkerboard(modifier: Modifier = Modifier) {
     }
 }
 
+private enum class Tool(val label: String) {
+    GESER("Geser"), TEKS("Teks"), HAPUS_BG("Hapus BG"), OUTLINE("Garis luar"),
+    GAMBAR("Gambar"), BENTUK("Bentuk"), TEMPEL("Tempel"), FILTER("Filter"),
+}
+
+private enum class BgMode { TONGKAT, KUAS_HAPUS, PULIHKAN }
+private enum class DrawMode { KUAS, PENGHAPUS }
+
+private class Snapshot(
+    val base: Bitmap,
+    val original: Bitmap,
+    val layers: List<Layer>,
+    val offX: Float, val offY: Float, val scale: Float, val rotation: Float,
+    val selectedId: String?,
+)
+
+private val Palette = listOf(
+    0xFFFFFFFF, 0xFF000000, 0xFF25D366, 0xFF128C4B, 0xFFFFD60A, 0xFFFF9500,
+    0xFFFF3B30, 0xFFFF2D92, 0xFFBF5AF2, 0xFF0A84FF, 0xFF64D2FF, 0xFF8E8E93,
+).map { it.toInt() }
+
 @Composable
 fun EditorScreen(
     initial: Bitmap,
@@ -90,80 +161,803 @@ fun EditorScreen(
     onBack: () -> Unit,
     onSave: (Bitmap) -> Unit,
 ) {
-    var offsetX by remember { mutableFloatStateOf(0f) }
-    var offsetY by remember { mutableFloatStateOf(0f) }
-    var scale by remember { mutableFloatStateOf(1f) }
-    var rotation by remember { mutableFloatStateOf(0f) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var base by remember { mutableStateOf(initial.copy(Bitmap.Config.ARGB_8888, true)) }
+    var original by remember { mutableStateOf(initial.copy(Bitmap.Config.ARGB_8888, true)) }
+    var offX by remember { mutableFloatStateOf(0f) }
+    var offY by remember { mutableFloatStateOf(0f) }
+    var baseScale by remember { mutableFloatStateOf(1f) }
+    var baseRotation by remember { mutableFloatStateOf(0f) }
+    val layers = remember { mutableStateListOf<Layer>() }
+    var selectedId by remember { mutableStateOf<String?>(null) }
+    var tick by remember { mutableIntStateOf(0) }
+    var tool by remember { mutableStateOf(Tool.GESER) }
     var saving by remember { mutableStateOf(false) }
-    val image = remember(initial) { initial.asImageBitmap() }
+
+    val undoStack = remember { mutableStateListOf<Snapshot>() }
+    val redoStack = remember { mutableStateListOf<Snapshot>() }
+    var lastUndoKey by remember { mutableStateOf("") }
+    var lastUndoAt by remember { mutableStateOf(0L) }
+
+    fun snapshot() = Snapshot(
+        base.copy(Bitmap.Config.ARGB_8888, true),
+        original.copy(Bitmap.Config.ARGB_8888, true),
+        layers.map { it.copyLayer() },
+        offX, offY, baseScale, baseRotation, selectedId,
+    )
+
+    fun restore(s: Snapshot) {
+        base = s.base.copy(Bitmap.Config.ARGB_8888, true)
+        original = s.original.copy(Bitmap.Config.ARGB_8888, true)
+        layers.clear(); layers.addAll(s.layers.map { it.copyLayer() })
+        offX = s.offX; offY = s.offY; baseScale = s.scale; baseRotation = s.rotation
+        selectedId = s.selectedId
+        tick++
+    }
+
+    fun pushUndo(key: String = "") {
+        val now = System.currentTimeMillis()
+        if (key.isNotEmpty() && key == lastUndoKey && now - lastUndoAt < 1500) return
+        lastUndoKey = key; lastUndoAt = now
+        undoStack.add(snapshot())
+        while (undoStack.size > 15) undoStack.removeAt(0)
+        redoStack.clear()
+    }
+
+    fun bakeBase() {
+        if (offX != 0f || offY != 0f || baseScale != 1f || baseRotation != 0f) {
+            base = renderEditorBitmap(base, offX, offY, baseScale, baseRotation)
+            original = renderEditorBitmap(original, offX, offY, baseScale, baseRotation)
+            offX = 0f; offY = 0f; baseScale = 1f; baseRotation = 0f
+        }
+    }
+
+    fun renderComposite(): Bitmap {
+        val out = renderEditorBitmap(base, offX, offY, baseScale, baseRotation)
+        val canvas = AndroidCanvas(out)
+        layers.forEach { EditorEngine.drawLayer(canvas, it) }
+        return out
+    }
+
+    val selected = layers.firstOrNull { it.id == selectedId }
+
+    // Keadaan tool
+    var bgMode by remember { mutableStateOf(BgMode.TONGKAT) }
+    var tolerance by remember { mutableFloatStateOf(36f) }
+    var drawMode by remember { mutableStateOf(DrawMode.KUAS) }
+    var brushColor by remember { mutableIntStateOf(Palette[2]) }
+    var brushSize by remember { mutableFloatStateOf(24f) }
+    var brushAlpha by remember { mutableFloatStateOf(1f) }
+    var outlineThickness by remember { mutableFloatStateOf(8f) }
+    var outlineColor by remember { mutableIntStateOf(Palette[0]) }
+    var shapeKind by remember { mutableStateOf(ShapeKind.CIRCLE) }
+    var shapeColor by remember { mutableIntStateOf(Palette[2]) }
+    var newText by remember { mutableStateOf("") }
+    var colorTarget by remember { mutableStateOf("isi") }
+    var brightness by remember { mutableFloatStateOf(0f) }
+    var contrast by remember { mutableFloatStateOf(1f) }
+    var saturation by remember { mutableFloatStateOf(1f) }
+
+    val tempelPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                val bmp = withContext(Dispatchers.IO) {
+                    ImageOps.decodeUri(context, uri, 512)?.let { src ->
+                        val scale = minOf(300f / src.width, 300f / src.height, 1f)
+                        if (scale < 1f) {
+                            Bitmap.createScaledBitmap(
+                                src, (src.width * scale).toInt().coerceAtLeast(1),
+                                (src.height * scale).toInt().coerceAtLeast(1), true,
+                            )
+                        } else src
+                    }
+                }
+                if (bmp != null) {
+                    pushUndo()
+                    val layer = Layer(type = LayerType.IMAGE, bitmap = bmp)
+                    layers.add(layer)
+                    selectedId = layer.id
+                    tick++
+                }
+            }
+        }
+    }
 
     Column(
-        Modifier.fillMaxSize().background(Tok.Bg).padding(Tok.Margin),
-        verticalArrangement = Arrangement.spacedBy(Tok.Gap),
+        Modifier.fillMaxSize().background(Tok.Bg).padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) {
                 Icon(Icons.Filled.ArrowBack, contentDescription = "Kembali", tint = Tok.Text)
             }
-            Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            IconButton(onClick = { offsetX = 0f; offsetY = 0f; scale = 1f; rotation = 0f }) {
-                Icon(Icons.Filled.RestartAlt, contentDescription = "Reset posisi", tint = Tok.Muted)
+            Text(title, style = MaterialTheme.typography.titleMedium, color = Tok.Text,
+                modifier = Modifier.weight(1f))
+            IconButton(
+                onClick = {
+                    if (undoStack.isNotEmpty()) {
+                        redoStack.add(snapshot())
+                        restore(undoStack.removeAt(undoStack.lastIndex))
+                    }
+                },
+                enabled = undoStack.isNotEmpty(),
+            ) {
+                Icon(Icons.Filled.Undo, contentDescription = "Urungkan",
+                    tint = if (undoStack.isNotEmpty()) Tok.Text else Tok.Outline)
+            }
+            IconButton(
+                onClick = {
+                    if (redoStack.isNotEmpty()) {
+                        undoStack.add(snapshot())
+                        restore(redoStack.removeAt(redoStack.lastIndex))
+                    }
+                },
+                enabled = redoStack.isNotEmpty(),
+            ) {
+                Icon(Icons.Filled.Redo, contentDescription = "Ulangi",
+                    tint = if (redoStack.isNotEmpty()) Tok.Text else Tok.Outline)
+            }
+            IconButton(onClick = {
+                pushUndo()
+                base = initial.copy(Bitmap.Config.ARGB_8888, true)
+                original = initial.copy(Bitmap.Config.ARGB_8888, true)
+                layers.clear(); selectedId = null
+                offX = 0f; offY = 0f; baseScale = 1f; baseRotation = 0f
+                tick++
+            }) {
+                Icon(Icons.Filled.RestartAlt, contentDescription = "Reset editor", tint = Tok.Muted)
+            }
+            Button(
+                onClick = {
+                    if (!saving) { saving = true; onSave(renderComposite()) }
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Tok.Accent, contentColor = Tok.OnAccent),
+                shape = RoundedCornerShape(Tok.RadiusS),
+            ) {
+                Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                Text(" Simpan", style = MaterialTheme.typography.titleSmall)
             }
         }
-        Text(
-            "Geser, cubit untuk zoom, putar dengan dua jari.",
-            style = MaterialTheme.typography.bodySmall, color = Tok.Muted,
-        )
-        Box(
-            Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(Tok.RadiusS))
-                .pointerInput(Unit) {
-                    detectTransformGestures { _, pan, zoom, rot ->
-                        val factor = WaSpec.STICKER_PX / size.width.toFloat()
-                        offsetX += pan.x * factor
-                        offsetY += pan.y * factor
-                        scale = (scale * zoom).coerceIn(0.1f, 6f)
-                        rotation += rot
-                    }
-                }
+
+        BoxWithConstraints(
+            Modifier.fillMaxWidth().weight(1f),
+            contentAlignment = Alignment.Center,
         ) {
-            Checkerboard(Modifier.fillMaxSize())
-            Canvas(Modifier.fillMaxSize()) {
-                val f = size.width / WaSpec.STICKER_PX
-                withTransformHelper(offsetX * f, offsetY * f, scale, rotation, size.width / 2f, size.height / 2f) {
-                    drawImage(
-                        image = image,
-                        dstSize = androidx.compose.ui.unit.IntSize(size.width.toInt(), size.height.toInt()),
+            val side = minOf(maxWidth, maxHeight)
+            Box(
+                Modifier.size(side).clip(RoundedCornerShape(Tok.RadiusS))
+                    .pointerInput(tool, bgMode, drawMode, selectedId, brushColor, brushSize, brushAlpha, tolerance) {
+                        val factor = WaSpec.STICKER_PX / size.width.toFloat()
+                        when {
+                            tool == Tool.HAPUS_BG && bgMode == BgMode.TONGKAT ->
+                                detectTapGestures { offset ->
+                                    pushUndo()
+                                    bakeBase()
+                                    base = EditorEngine.floodErase(
+                                        base,
+                                        (offset.x * factor).toInt().coerceIn(0, 511),
+                                        (offset.y * factor).toInt().coerceIn(0, 511),
+                                        tolerance.toInt(),
+                                    )
+                                    tick++
+                                }
+                            tool == Tool.GAMBAR ||
+                                (tool == Tool.HAPUS_BG && bgMode != BgMode.TONGKAT) -> {
+                                var last: Offset? = null
+                                detectDragGestures(
+                                    onDragStart = { offset ->
+                                        pushUndo()
+                                        bakeBase()
+                                        last = Offset(offset.x * factor, offset.y * factor)
+                                        drawSegment(
+                                            base, original, last!!, last!!,
+                                            tool, bgMode, drawMode,
+                                            brushColor, brushSize, brushAlpha,
+                                        )
+                                        tick++
+                                    },
+                                    onDrag = { change, _ ->
+                                        val cur = Offset(
+                                            change.position.x * factor,
+                                            change.position.y * factor,
+                                        )
+                                        last?.let { prev ->
+                                            drawSegment(
+                                                base, original, prev, cur,
+                                                tool, bgMode, drawMode,
+                                                brushColor, brushSize, brushAlpha,
+                                            )
+                                        }
+                                        last = cur
+                                        change.consume()
+                                        tick++
+                                    },
+                                )
+                            }
+                            else -> detectTransformGestures { _, pan, zoom, rot ->
+                                pushUndo("transform-" + (selectedId ?: "base"))
+                                val layer = layers.firstOrNull { it.id == selectedId }
+                                if (layer != null) {
+                                    layer.x += pan.x * factor
+                                    layer.y += pan.y * factor
+                                    layer.scale = (layer.scale * zoom).coerceIn(0.05f, 8f)
+                                    layer.rotation += rot
+                                } else {
+                                    offX += pan.x * factor
+                                    offY += pan.y * factor
+                                    baseScale = (baseScale * zoom).coerceIn(0.1f, 6f)
+                                    baseRotation += rot
+                                }
+                                tick++
+                            }
+                        }
+                    }
+            ) {
+                Checkerboard(Modifier.fillMaxSize())
+                Canvas(Modifier.fillMaxSize()) {
+                    @Suppress("UNUSED_EXPRESSION") tick
+                    val f = size.width / WaSpec.STICKER_PX
+                    with(drawContext.canvas.nativeCanvas) {
+                        save()
+                        scale(f, f)
+                        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                        if (tool == Tool.FILTER &&
+                            (brightness != 0f || contrast != 1f || saturation != 1f)
+                        ) {
+                            paint.colorFilter = ColorMatrixColorFilter(
+                                EditorEngine.adjustMatrix(brightness, contrast, saturation)
+                            )
+                        }
+                        save()
+                        translate(256f + offX, 256f + offY)
+                        rotate(baseRotation)
+                        scale(baseScale, baseScale)
+                        drawBitmap(base, -256f, -256f, paint)
+                        restore()
+                        layers.forEach { EditorEngine.drawLayer(this, it) }
+                        restore()
+                    }
+                    selected?.let { layer ->
+                        val b = EditorEngine.layerBounds(layer)
+                        drawRect(
+                            color = Tok.Accent,
+                            topLeft = Offset(b.left * f, b.top * f),
+                            size = androidx.compose.ui.geometry.Size(b.width() * f, b.height() * f),
+                            style = Stroke(
+                                width = 1.5f,
+                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f)),
+                            ),
+                        )
+                    }
+                    drawRect(color = Tok.Outline, style = Stroke(width = 1f))
+                }
+            }
+        }
+
+        if (layers.isNotEmpty()) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Layer:", style = MaterialTheme.typography.labelMedium, color = Tok.Muted)
+                FilterChip(
+                    selected = selectedId == null,
+                    onClick = { selectedId = null },
+                    label = { Text("Gambar") },
+                    colors = chipColors(),
+                )
+                layers.forEach { layer ->
+                    FilterChip(
+                        selected = selectedId == layer.id,
+                        onClick = { selectedId = layer.id },
+                        label = { Text(layer.label()) },
+                        colors = chipColors(),
                     )
                 }
-                drawRect(color = Tok.Outline, style = Stroke(width = 1f))
+                selected?.let { layer ->
+                    val idx = layers.indexOf(layer)
+                    IconButton(
+                        onClick = {
+                            if (idx < layers.lastIndex) {
+                                pushUndo()
+                                layers.removeAt(idx); layers.add(idx + 1, layer); tick++
+                            }
+                        },
+                        enabled = idx < layers.lastIndex,
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(Icons.Filled.ArrowUpward, contentDescription = "Layer ke depan",
+                            tint = Tok.Muted, modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(
+                        onClick = {
+                            if (idx > 0) {
+                                pushUndo()
+                                layers.removeAt(idx); layers.add(idx - 1, layer); tick++
+                            }
+                        },
+                        enabled = idx > 0,
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(Icons.Filled.ArrowDownward, contentDescription = "Layer ke belakang",
+                            tint = Tok.Muted, modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(
+                        onClick = {
+                            pushUndo()
+                            layers.remove(layer); selectedId = null; tick++
+                        },
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(Icons.Filled.Delete, contentDescription = "Hapus layer",
+                            tint = Tok.Danger, modifier = Modifier.size(18.dp))
+                    }
+                }
             }
         }
-        Button(
-            onClick = {
-                if (!saving) {
-                    saving = true
-                    onSave(renderEditorBitmap(initial, offsetX, offsetY, scale, rotation))
-                }
-            },
-            modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.buttonColors(containerColor = Tok.Accent, contentColor = Tok.OnAccent),
-            shape = RoundedCornerShape(Tok.RadiusS),
+
+        Column(
+            Modifier.fillMaxWidth().heightIn(max = 230.dp)
+                .clip(RoundedCornerShape(Tok.RadiusS)).background(Tok.Surface)
+                .verticalScroll(rememberScrollState()).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Icon(Icons.Filled.Check, contentDescription = null)
-            Text("  Simpan stiker", style = MaterialTheme.typography.titleSmall)
+            when (tool) {
+                Tool.GESER -> {
+                    Hint("Geser, cubit untuk zoom, putar dua jari. Yang bergerak: " +
+                        (selected?.label() ?: "gambar utama") + ". Pilih layer di atas untuk memindahkannya.")
+                    OutlinedButton(onClick = {
+                        pushUndo()
+                        if (selected != null) {
+                            selected.x = 256f; selected.y = 256f
+                            selected.scale = 1f; selected.rotation = 0f
+                        } else {
+                            offX = 0f; offY = 0f; baseScale = 1f; baseRotation = 0f
+                        }
+                        tick++
+                    }, shape = RoundedCornerShape(Tok.RadiusS)) {
+                        Text("Reset posisi", color = Tok.Accent)
+                    }
+                }
+                Tool.TEKS -> {
+                    val textLayer = selected?.takeIf { it.type == LayerType.TEXT }
+                    OutlinedTextField(
+                        value = textLayer?.text ?: newText,
+                        onValueChange = { v ->
+                            if (textLayer != null) { textLayer.text = v; tick++ } else newText = v
+                        },
+                        label = { Text("Teks atau emoji") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Button(
+                        onClick = {
+                            pushUndo()
+                            val layer = Layer(
+                                type = LayerType.TEXT,
+                                text = newText.ifBlank { "Teks" },
+                                y = 400f,
+                            )
+                            layers.add(layer)
+                            selectedId = layer.id
+                            newText = ""
+                            tick++
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Tok.Accent, contentColor = Tok.OnAccent),
+                        shape = RoundedCornerShape(Tok.RadiusS),
+                    ) { Text("Tambah teks") }
+                    if (textLayer != null) {
+                        SliderRow("Ukuran", textLayer.textSize, 20f..160f) {
+                            textLayer.textSize = it; tick++
+                        }
+                        SliderRow("Garis tepi", textLayer.strokeWidth, 0f..24f) {
+                            textLayer.strokeWidth = it; tick++
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("isi" to "Warna isi", "garis" to "Warna garis", "pill" to "Warna pill")
+                                .forEach { (key, label) ->
+                                    FilterChip(
+                                        selected = colorTarget == key,
+                                        onClick = { colorTarget = key },
+                                        label = { Text(label) },
+                                        colors = chipColors(),
+                                    )
+                                }
+                        }
+                        PaletteRow(
+                            selected = when (colorTarget) {
+                                "garis" -> textLayer.strokeColor
+                                "pill" -> textLayer.pillColor
+                                else -> textLayer.color
+                            },
+                        ) { c ->
+                            when (colorTarget) {
+                                "garis" -> textLayer.strokeColor = c
+                                "pill" -> textLayer.pillColor = c
+                                else -> textLayer.color = c
+                            }
+                            tick++
+                        }
+                        Row(
+                            Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            listOf(
+                                FontKind.SANS to "Sans", FontKind.SERIF to "Serif",
+                                FontKind.MONO to "Mono", FontKind.CURSIVE to "Kursif",
+                            ).forEach { (font, label) ->
+                                FilterChip(
+                                    selected = textLayer.font == font,
+                                    onClick = { textLayer.font = font; tick++ },
+                                    label = { Text(label) },
+                                    colors = chipColors(),
+                                )
+                            }
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Tebal", style = MaterialTheme.typography.bodySmall, color = Tok.Text)
+                                Switch(
+                                    checked = textLayer.bold,
+                                    onCheckedChange = { textLayer.bold = it; tick++ },
+                                    colors = switchColors(),
+                                )
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Latar pill", style = MaterialTheme.typography.bodySmall, color = Tok.Text)
+                                Switch(
+                                    checked = textLayer.pill,
+                                    onCheckedChange = { textLayer.pill = it; tick++ },
+                                    colors = switchColors(),
+                                )
+                            }
+                        }
+                    } else {
+                        Hint("Tambah teks dulu, lalu atur warna, garis tepi, font, dan latar pill di sini. Emoji juga bisa: ketik emoji sebagai teks.")
+                    }
+                }
+                Tool.HAPUS_BG -> {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(
+                            BgMode.TONGKAT to "Tongkat ajaib",
+                            BgMode.KUAS_HAPUS to "Kuas hapus",
+                            BgMode.PULIHKAN to "Pulihkan",
+                        ).forEach { (mode, label) ->
+                            FilterChip(
+                                selected = bgMode == mode,
+                                onClick = { bgMode = mode },
+                                label = { Text(label) },
+                                colors = chipColors(),
+                            )
+                        }
+                    }
+                    when (bgMode) {
+                        BgMode.TONGKAT -> {
+                            SliderRow("Toleransi warna", tolerance, 0f..140f) { tolerance = it }
+                            Hint("Ketuk area background untuk menghapus area terhubung yang warnanya mirip. Toleransi besar menghapus lebih agresif.")
+                        }
+                        BgMode.KUAS_HAPUS -> {
+                            SliderRow("Ukuran kuas", brushSize, 4f..120f) { brushSize = it }
+                            Hint("Usap untuk menghapus manual.")
+                        }
+                        BgMode.PULIHKAN -> {
+                            SliderRow("Ukuran kuas", brushSize, 4f..120f) { brushSize = it }
+                            Hint("Usap untuk mengembalikan gambar asli di area itu.")
+                        }
+                    }
+                }
+                Tool.OUTLINE -> {
+                    SliderRow("Ketebalan", outlineThickness, 2f..36f) { outlineThickness = it }
+                    PaletteRow(selected = outlineColor) { outlineColor = it }
+                    Button(
+                        onClick = {
+                            pushUndo(); bakeBase()
+                            base = EditorEngine.outline(base, outlineThickness, outlineColor)
+                            tick++
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Tok.Accent, contentColor = Tok.OnAccent),
+                        shape = RoundedCornerShape(Tok.RadiusS),
+                    ) { Text("Terapkan garis luar") }
+                    Hint("Garis luar mengikuti bentuk gambar (alpha). Putih 8px adalah rekomendasi resmi WhatsApp supaya stiker terbaca di background apa pun. Hapus background dulu sebelum garis luar.")
+                }
+                Tool.GAMBAR -> {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(DrawMode.KUAS to "Kuas", DrawMode.PENGHAPUS to "Penghapus")
+                            .forEach { (mode, label) ->
+                                FilterChip(
+                                    selected = drawMode == mode,
+                                    onClick = { drawMode = mode },
+                                    label = { Text(label) },
+                                    colors = chipColors(),
+                                )
+                            }
+                    }
+                    if (drawMode == DrawMode.KUAS) {
+                        PaletteRow(selected = brushColor) { brushColor = it }
+                        SliderRow("Opasitas", brushAlpha, 0.1f..1f) { brushAlpha = it }
+                    }
+                    SliderRow("Ukuran kuas", brushSize, 2f..120f) { brushSize = it }
+                }
+                Tool.BENTUK -> {
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        listOf(
+                            ShapeKind.CIRCLE to "Lingkaran", ShapeKind.ROUNDED to "Kotak membulat",
+                            ShapeKind.STAR to "Bintang", ShapeKind.HEART to "Hati",
+                        ).forEach { (kind, label) ->
+                            FilterChip(
+                                selected = shapeKind == kind,
+                                onClick = { shapeKind = kind },
+                                label = { Text(label) },
+                                colors = chipColors(),
+                            )
+                        }
+                    }
+                    PaletteRow(selected = shapeColor) { shapeColor = it }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                pushUndo()
+                                val layer = Layer(
+                                    type = LayerType.SHAPE, shape = shapeKind, color = shapeColor,
+                                )
+                                layers.add(layer); selectedId = layer.id; tick++
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Tok.Accent, contentColor = Tok.OnAccent),
+                            shape = RoundedCornerShape(Tok.RadiusS),
+                        ) { Text("Tambah bentuk") }
+                        OutlinedButton(
+                            onClick = {
+                                pushUndo(); bakeBase()
+                                base = EditorEngine.shapeMask(base, shapeKind)
+                                tick++
+                            },
+                            shape = RoundedCornerShape(Tok.RadiusS),
+                        ) { Text("Potong gambar", color = Tok.Accent) }
+                    }
+                    Hint("\"Potong gambar\" memakai bentuk sebagai mask: gambar utama dipotong mengikuti bentuk itu.")
+                }
+                Tool.TEMPEL -> {
+                    Button(
+                        onClick = {
+                            tempelPicker.launch(
+                                PickVisualMediaRequest(
+                                    ActivityResultContracts.PickVisualMedia.ImageOnly
+                                )
+                            )
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Tok.Accent, contentColor = Tok.OnAccent),
+                        shape = RoundedCornerShape(Tok.RadiusS),
+                    ) { Text("Pilih gambar tempelan") }
+                    Hint("Gambar kedua jadi layer: geser, cubit, dan putar langsung di canvas.")
+                }
+                Tool.FILTER -> {
+                    SliderRow("Kecerahan", brightness, -100f..100f) { brightness = it }
+                    SliderRow("Kontras", contrast, 0.5f..1.6f) { contrast = it }
+                    SliderRow("Saturasi", saturation, 0f..2f) { saturation = it }
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Button(
+                            onClick = {
+                                pushUndo(); bakeBase()
+                                base = EditorEngine.applyColorMatrix(
+                                    base,
+                                    EditorEngine.adjustMatrix(brightness, contrast, saturation),
+                                )
+                                brightness = 0f; contrast = 1f; saturation = 1f
+                                tick++
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Tok.Accent, contentColor = Tok.OnAccent),
+                            shape = RoundedCornerShape(Tok.RadiusS),
+                        ) { Text("Terapkan") }
+                        listOf("bw" to "Hitam-putih", "sepia" to "Sepia", "invert" to "Invert")
+                            .forEach { (key, label) ->
+                                OutlinedButton(
+                                    onClick = {
+                                        pushUndo(); bakeBase()
+                                        base = EditorEngine.applyColorMatrix(
+                                            base, EditorEngine.presetMatrix(key),
+                                        )
+                                        tick++
+                                    },
+                                    shape = RoundedCornerShape(Tok.RadiusS),
+                                ) { Text(label, color = Tok.Accent) }
+                            }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                pushUndo(); bakeBase()
+                                base = EditorEngine.flip(base, horizontal = true)
+                                original = EditorEngine.flip(original, horizontal = true)
+                                layers.forEach { it.x = 512f - it.x; it.rotation = -it.rotation }
+                                tick++
+                            },
+                            shape = RoundedCornerShape(Tok.RadiusS),
+                        ) { Text("Flip horizontal", color = Tok.Accent) }
+                        OutlinedButton(
+                            onClick = {
+                                pushUndo(); bakeBase()
+                                base = EditorEngine.flip(base, horizontal = false)
+                                original = EditorEngine.flip(original, horizontal = false)
+                                layers.forEach { it.y = 512f - it.y; it.rotation = -it.rotation }
+                                tick++
+                            },
+                            shape = RoundedCornerShape(Tok.RadiusS),
+                        ) { Text("Flip vertikal", color = Tok.Accent) }
+                        OutlinedButton(
+                            onClick = {
+                                pushUndo(); bakeBase()
+                                base = EditorEngine.rotate90(base)
+                                original = EditorEngine.rotate90(original)
+                                layers.forEach {
+                                    val nx = 512f - it.y; val ny = it.x
+                                    it.x = nx; it.y = ny; it.rotation += 90f
+                                }
+                                tick++
+                            },
+                            shape = RoundedCornerShape(Tok.RadiusS),
+                        ) { Text("Putar 90", color = Tok.Accent) }
+                    }
+                }
+            }
+        }
+
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            ToolButton(Icons.Filled.OpenWith, Tool.GESER, tool) { tool = it }
+            ToolButton(Icons.Filled.TextFields, Tool.TEKS, tool) { tool = it }
+            ToolButton(Icons.Filled.ContentCut, Tool.HAPUS_BG, tool) { tool = it }
+            ToolButton(Icons.Filled.RadioButtonUnchecked, Tool.OUTLINE, tool) { tool = it }
+            ToolButton(Icons.Filled.Brush, Tool.GAMBAR, tool) { tool = it }
+            ToolButton(Icons.Filled.Star, Tool.BENTUK, tool) { tool = it }
+            ToolButton(Icons.Filled.Image, Tool.TEMPEL, tool) { tool = it }
+            ToolButton(Icons.Filled.Tune, Tool.FILTER, tool) { tool = it }
         }
     }
 }
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.withTransformHelper(
-    tx: Float, ty: Float, scale: Float, rotationDeg: Float, cx: Float, cy: Float,
-    block: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit,
+private fun drawSegment(
+    base: Bitmap, original: Bitmap, from: Offset, to: Offset,
+    tool: Tool, bgMode: BgMode, drawMode: DrawMode,
+    brushColor: Int, brushSize: Float, brushAlpha: Float,
 ) {
-    drawContext.canvas.save()
-    drawContext.canvas.translate(cx + tx, cy + ty)
-    drawContext.canvas.rotate(rotationDeg)
-    drawContext.canvas.scale(scale, scale)
-    drawContext.canvas.translate(-cx, -cy)
-    block()
-    drawContext.canvas.restore()
+    val canvas = AndroidCanvas(base)
+    when {
+        tool == Tool.HAPUS_BG && bgMode == BgMode.PULIHKAN -> {
+            val dist = hypot(to.x - from.x, to.y - from.y)
+            val steps = maxOf(1, (dist / (brushSize / 3f)).toInt())
+            for (i in 0..steps) {
+                val cx = from.x + (to.x - from.x) * i / steps
+                val cy = from.y + (to.y - from.y) * i / steps
+                canvas.save()
+                canvas.clipPath(Path().apply {
+                    addCircle(cx, cy, brushSize / 2f, Path.Direction.CW)
+                })
+                canvas.drawBitmap(original, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG))
+                canvas.restore()
+            }
+        }
+        tool == Tool.HAPUS_BG || drawMode == DrawMode.PENGHAPUS -> {
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+                style = Paint.Style.STROKE
+                strokeWidth = brushSize
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+            }
+            canvas.drawLine(from.x, from.y, to.x, to.y, paint)
+        }
+        else -> {
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = brushColor
+                alpha = (brushAlpha * 255).toInt()
+                style = Paint.Style.STROKE
+                strokeWidth = brushSize
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+            }
+            canvas.drawLine(from.x, from.y, to.x, to.y, paint)
+        }
+    }
 }
+
+@Composable
+private fun chipColors() = FilterChipDefaults.filterChipColors(
+    containerColor = Tok.Surface2,
+    labelColor = Tok.Muted,
+    selectedContainerColor = Tok.Accent,
+    selectedLabelColor = Tok.OnAccent,
+)
+
+@Composable
+private fun switchColors() = SwitchDefaults.colors(
+    checkedThumbColor = Tok.OnAccent,
+    checkedTrackColor = Tok.Accent,
+    uncheckedThumbColor = Tok.Muted,
+    uncheckedTrackColor = Tok.Surface2,
+)
+
+@Composable
+private fun Hint(text: String) {
+    Text(text, style = MaterialTheme.typography.bodySmall, color = Tok.Muted)
+}
+
+@Composable
+private fun SliderRow(
+    label: String, value: Float, range: ClosedFloatingPointRange<Float>,
+    onChange: (Float) -> Unit,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = Tok.Text,
+            modifier = Modifier.weight(0.35f))
+        Slider(
+            value = value, onValueChange = onChange, valueRange = range,
+            modifier = Modifier.weight(0.65f),
+            colors = SliderDefaults.colors(
+                thumbColor = Tok.Accent, activeTrackColor = Tok.Accent,
+                inactiveTrackColor = Tok.Surface2,
+            ),
+        )
+    }
+}
+
+@Composable
+private fun PaletteRow(selected: Int, onPick: (Int) -> Unit) {
+    Row(
+        Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Palette.forEach { c ->
+            Box(
+                Modifier.size(34.dp).clip(CircleShape).background(Color(c))
+                    .border(
+                        width = if (c == selected) 3.dp else 1.dp,
+                        color = if (c == selected) Tok.Accent else Tok.Outline,
+                        shape = CircleShape,
+                    )
+                    .clickable { onPick(c) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun ToolButton(
+    icon: ImageVector, tool: Tool, current: Tool, onPick: (Tool) -> Unit,
+) {
+    val active = tool == current
+    Column(
+        Modifier.clip(RoundedCornerShape(Tok.RadiusS))
+            .background(if (active) Tok.Accent else Tok.Surface)
+            .clickable { onPick(tool) }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(icon, contentDescription = tool.label,
+            tint = if (active) Tok.OnAccent else Tok.Muted, modifier = Modifier.size(22.dp))
+        Text(tool.label, style = MaterialTheme.typography.labelSmall,
+            color = if (active) Tok.OnAccent else Tok.Muted)
+    }
+}
+
+@Suppress("unused")
+private fun Color.toArgbInt(): Int = this.toArgb()
