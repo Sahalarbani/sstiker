@@ -342,7 +342,10 @@ private fun stopRecording(
     val dest = File(store.packDir(pack.id), "sound_${sticker.id}.m4a")
     File(store.packDir(pack.id), "sound_${sticker.id}.opus").delete()
     if (dest.exists()) dest.delete()
-    file.renameTo(dest)
+    if (!file.renameTo(dest)) {
+        file.copyTo(dest, overwrite = true)
+        file.delete()
+    }
     onSound(SoundInfo("m4a", dest.length(), info.durationMs))
     toast("Suara rekaman terpasang.")
     @Suppress("UNUSED_EXPRESSION") context
@@ -358,38 +361,74 @@ fun exportStickerToGallery(context: Context, bitmap: Bitmap, baseName: String, w
     } else {
         ImageOps.encodePng(bitmap)
     }
-    val values = ContentValues().apply {
-        put(MediaStore.Images.Media.DISPLAY_NAME, "$baseName.$ext")
-        put(MediaStore.Images.Media.MIME_TYPE, mime)
+    if (bytes.isEmpty()) return "Gagal: hasil encode kosong."
+    return try {
         if (Build.VERSION.SDK_INT >= 29) {
-            put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Sstiker")
-            put(MediaStore.Images.Media.IS_PENDING, 1)
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, "$baseName.$ext")
+                put(MediaStore.Images.Media.MIME_TYPE, mime)
+                put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Sstiker")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+            val uri = context.contentResolver.insert(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values,
+            ) ?: return "Gagal membuat file di galeri."
+            try {
+                val output = context.contentResolver.openOutputStream(uri)
+                    ?: throw IllegalStateException("stream galeri null")
+                output.use { it.write(bytes) }
+            } catch (e: Exception) {
+                // Jangan tinggalkan entri pending yatim di galeri.
+                try { context.contentResolver.delete(uri, null, null) } catch (ignored: Exception) {}
+                throw e
+            }
+            values.clear()
+            values.put(MediaStore.Images.Media.IS_PENDING, 0)
+            context.contentResolver.update(uri, values, null, null)
+            "Tersimpan di galeri: Pictures/Sstiker/$baseName.$ext (${formatBytes(bytes.size.toLong())})."
+        } else {
+            // Android 8-9: MediaStore butuh izin storage yang tidak kami minta.
+            // Simpan ke folder gambar khusus aplikasi dan sebutkan path-nya jujur.
+            val dir = File(
+                context.getExternalFilesDir(Environment.DIRECTORY_PICTURES), "Sstiker",
+            ).apply { mkdirs() }
+            val file = File(dir, "$baseName.$ext")
+            file.writeBytes(bytes)
+            "Tersimpan di ${file.absolutePath} (${formatBytes(bytes.size.toLong())}). " +
+                "Di Android lama folder ini tidak tampil di galeri."
         }
+    } catch (e: Exception) {
+        DebugLog.log(context, "ekspor", "gagal exception=${e.javaClass.simpleName}")
+        "Ekspor gagal: ${e.message ?: "penyimpanan bermasalah"}"
     }
-    val uri = context.contentResolver.insert(
-        MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values,
-    ) ?: return "Gagal membuat file di galeri."
-    context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
-        ?: return "Gagal menulis ke galeri."
-    if (Build.VERSION.SDK_INT >= 29) {
-        values.clear()
-        values.put(MediaStore.Images.Media.IS_PENDING, 0)
-        context.contentResolver.update(uri, values, null, null)
-    }
-    return "Tersimpan di galeri: Pictures/Sstiker/$baseName.$ext (${formatBytes(bytes.size.toLong())})."
 }
 
 fun shareSticker(context: Context, bitmap: Bitmap, baseName: String) {
-    val dir = File(context.cacheDir, "share").apply { mkdirs() }
-    val file = File(dir, "$baseName.png")
-    file.writeBytes(ImageOps.encodePng(bitmap))
-    val uri = FileProvider.getUriForFile(context, "com.arbdevai.sstiker.fileprovider", file)
-    val intent = Intent(Intent.ACTION_SEND).apply {
-        type = "image/png"
-        putExtra(Intent.EXTRA_STREAM, uri)
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    try {
+        val dir = File(context.cacheDir, "share").apply { mkdirs() }
+        val file = File(dir, "$baseName.png")
+        file.writeBytes(ImageOps.encodePng(bitmap))
+        val uri = FileProvider.getUriForFile(context, "com.arbdevai.sstiker.fileprovider", file)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "image/png"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(intent, "Bagikan stiker"))
+    } catch (e: Exception) {
+        DebugLog.log(context, "bagikan", "gagal exception=${e.javaClass.simpleName}")
     }
-    context.startActivity(Intent.createChooser(intent, "Bagikan stiker"))
+}
+
+/** Bagikan log debug (tanpa nama file/isi gambar user) untuk diagnosis. */
+fun shareDebugLog(context: Context) {
+    val text = DebugLog.read(context)
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_SUBJECT, "Log debug Sstiker ${BuildConfig.VERSION_NAME}")
+        putExtra(Intent.EXTRA_TEXT, text.ifBlank { "(log kosong)" })
+    }
+    context.startActivity(Intent.createChooser(intent, "Bagikan log debug"))
 }
 
 @Composable
@@ -465,19 +504,21 @@ fun AboutScreen(onBack: () -> Unit, toast: (String) -> Unit) {
                     checking = true
                     status = "Mengecek GitHub Releases..."
                     scope.launch {
+                        var error: String? = null
                         val info = withContext(Dispatchers.IO) {
                             try {
                                 Updater.checkLatest(BuildConfig.VERSION_NAME)
                             } catch (e: Exception) {
+                                error = e.message ?: "jaringan gagal"
                                 null
                             }
                         }
                         checking = false
                         update = info
-                        status = if (info == null) {
-                            "Sudah versi terbaru (atau jaringan gagal)."
-                        } else {
-                            "Update v${info.version} tersedia (${formatBytes(info.sizeBytes)})."
+                        status = when {
+                            error != null -> "Cek update gagal: $error"
+                            info == null -> "Sudah versi terbaru."
+                            else -> "Update v${info.version} tersedia (${formatBytes(info.sizeBytes)})."
                         }
                     }
                 },
@@ -525,6 +566,26 @@ fun AboutScreen(onBack: () -> Unit, toast: (String) -> Unit) {
                     ) { Text("Pasang update") }
                 }
             }
+        }
+        Text("Log debug", style = MaterialTheme.typography.titleSmall, color = Tok.Text)
+        Text(
+            "Kalau gambar gagal dibaca atau ada yang aneh, bagikan log ini. " +
+                "Isinya hanya format/ukuran gambar dan sebab gagal, tanpa nama " +
+                "file dan tanpa isi gambar kamu.",
+            style = MaterialTheme.typography.bodySmall, color = Tok.Muted,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(Tok.GapS)) {
+            OutlinedButton(
+                onClick = { shareDebugLog(context) },
+                shape = RoundedCornerShape(Tok.RadiusS),
+            ) { Text("Bagikan log debug", color = Tok.Accent) }
+            OutlinedButton(
+                onClick = {
+                    DebugLog.clear(context)
+                    toast("Log debug dibersihkan.")
+                },
+                shape = RoundedCornerShape(Tok.RadiusS),
+            ) { Text("Bersihkan log", color = Tok.Accent) }
         }
     }
 }

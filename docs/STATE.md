@@ -29,3 +29,41 @@
   SemVer, validasi suara, tag emoji - jalan di CI.
   Belum terbukti di HP: install, tambah ke WA, suara paket bunyi di
   WA 2.26.46.82 user, rekam suara, in-app update. Butuh tes user.
+- 2026-12-14 AUDIT + v1.0.1 (laporan user di HP: paket "stiker tiktok"
+  terbuat 0/30, tambah gambar gagal toast "Gambar tidak bisa dibaca."):
+  TERBUKTI dari code v1.0.0: decodeUri membuka openInputStream Uri DUA kali
+  (bounds lalu decode) tanpa try/catch, tanpa cek bounds -1, tanpa EXIF,
+  tanpa ImageDecoder fallback; semua pemanggil menelan sebab jadi toast
+  generik (tempelan bahkan diam total). Tidak ada crash di HP, jadi decode
+  mengembalikan null / stream kedua null. DUGAAN TERKUAT penyebab di gambar
+  user: stream provider picker/cloud tidak bisa dibuka ulang, atau format
+  yang BitmapFactory gagal (mis. HEIF/AVIF/WebP animasi dari unduhan
+  TikTok) — format persis gambar user tidak diketahui (galeri tidak dibuka
+  demi privasi), jadi v1.0.1 menutup kedua jalur sekaligus + log debug
+  membuktikan sebabnya bila masih gagal.
+  Perbaikan v1.0.1: bytes Uri dibaca SEKALI (batas 32MB), decode dari bytes,
+  BitmapFactory -> fallback ImageDecoder API28+ (frame pertama GIF/WebP
+  animasi), EXIF orientation diterapkan (jalur factory saja), pesan gagal
+  spesifik per sebab, log debug filesDir (mime/ukuran/dimensi/exception,
+  tanpa nama file/isi gambar) bisa dibagikan dari Tentang.
+  Temuan audit lain TERBUKTI dari code dan diperbaiki: simpan editor gagal
+  encode membuang hasil edit (sekarang tetap di editor) + tulis file tanpa
+  catch; refreshTray decode+tulis di main thread; thumbnail decode 512
+  penuh (sekarang sampling 256); redo stack tanpa batas (sekarang 15);
+  rotasi layar menghancurkan editor (configChanges); packs.json rusak
+  diam-diam mengosongkan paket lalu tertimpa (sekarang backup .corrupt,
+  save mengembalikan Boolean + toast); provider WA path traversal packId
+  (sekarang validasi segmen + canonical path); tambah ke WA tidak cek file
+  tray/stiker ada (sekarang divalidasi sebelum intent); import suara
+  menyalin file tanpa batas sebelum validasi (sekarang batas 1MB saat
+  salin) + rename tanpa cek; ekspor galeri Android 8-9 tanpa izin storage
+  bisa crash + entri pending yatim (sekarang fallback folder app + cleanup
+  + catch); bagikan tanpa catch; cek update gagal jaringan dikira versi
+  terbaru (sekarang error dibedakan); duplikat paket copy tanpa catch dan
+  suara tercatat walau file tidak tersalin.
+  Belum terbukti/dugaan (tidak diubah membabi buta): proses mati saat editor
+  terbuka tetap kehilangan draft (rotasi sudah aman); rekam suara race
+  stop ganda belum terbukti di HP; rasa editor Helio G35.
+  Unit test baru: sample size, EXIF mapping, klasifikasi error decode.
+  File contoh JPG/PNG/WebP/GIF + animasi dibuat lokal dan header-nya valid;
+  decode Android-nya hanya terbukti lewat tes HP user (batas bukti).

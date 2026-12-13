@@ -115,10 +115,18 @@ class WaStickerProvider : ContentProvider() {
         if (segments.size != 3) throw IllegalArgumentException("path segments should be 3, uri is: $uri")
         val fileName = segments[2]
         val packId = segments[1]
-        if (fileName.contains("/") || fileName.contains("..")) {
-            throw IllegalArgumentException("bad file name: $fileName")
+        // Cegah path traversal lewat packId/fileName dari pemanggil provider.
+        val safeSegment = Regex("[A-Za-z0-9._-]+")
+        if (!safeSegment.matches(packId) || packId.contains("..") ||
+            !safeSegment.matches(fileName) || fileName.contains("..")
+        ) {
+            throw IllegalArgumentException("bad path segment")
         }
-        val file = store().stickerFile(packId, fileName)
+        val packDir = store().packDir(packId).canonicalFile
+        val file = File(packDir, fileName).canonicalFile
+        if (!file.path.startsWith(packDir.path + File.separator)) {
+            throw IllegalArgumentException("path outside pack dir")
+        }
         if (!file.exists()) throw FileNotFoundException(file.absolutePath)
         return file
     }

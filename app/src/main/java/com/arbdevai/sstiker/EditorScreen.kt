@@ -160,6 +160,7 @@ fun EditorScreen(
     title: String,
     onBack: () -> Unit,
     onSave: (Bitmap) -> Unit,
+    toast: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -244,23 +245,30 @@ fun EditorScreen(
     ) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
-                val bmp = withContext(Dispatchers.IO) {
-                    ImageOps.decodeUri(context, uri, 512)?.let { src ->
-                        val scale = minOf(300f / src.width, 300f / src.height, 1f)
-                        if (scale < 1f) {
-                            Bitmap.createScaledBitmap(
-                                src, (src.width * scale).toInt().coerceAtLeast(1),
-                                (src.height * scale).toInt().coerceAtLeast(1), true,
-                            )
-                        } else src
+                val result = withContext(Dispatchers.IO) {
+                    when (val r = ImageOps.decodeUriResult(context, uri, 512)) {
+                        is DecodeResult.Failure -> r
+                        is DecodeResult.Success -> {
+                            val src = r.bitmap
+                            val scale = minOf(300f / src.width, 300f / src.height, 1f)
+                            DecodeResult.Success(if (scale < 1f) {
+                                Bitmap.createScaledBitmap(
+                                    src, (src.width * scale).toInt().coerceAtLeast(1),
+                                    (src.height * scale).toInt().coerceAtLeast(1), true,
+                                )
+                            } else src)
+                        }
                     }
                 }
-                if (bmp != null) {
-                    pushUndo()
-                    val layer = Layer(type = LayerType.IMAGE, bitmap = bmp)
-                    layers.add(layer)
-                    selectedId = layer.id
-                    tick++
+                when (result) {
+                    is DecodeResult.Failure -> toast(result.message)
+                    is DecodeResult.Success -> {
+                        pushUndo()
+                        val layer = Layer(type = LayerType.IMAGE, bitmap = result.bitmap)
+                        layers.add(layer)
+                        selectedId = layer.id
+                        tick++
+                    }
                 }
             }
         }
@@ -280,6 +288,7 @@ fun EditorScreen(
                 onClick = {
                     if (undoStack.isNotEmpty()) {
                         redoStack.add(snapshot())
+                        while (redoStack.size > 15) redoStack.removeAt(0)
                         restore(undoStack.removeAt(undoStack.lastIndex))
                     }
                 },

@@ -126,12 +126,19 @@ class PackStore(private val filesDir: File) {
             }
             out
         } catch (e: Exception) {
+            // Jangan diam-diam mengosongkan paket: simpan salinan file rusak
+            // supaya tidak tertimpa save berikutnya dan bisa didiagnosis.
+            try {
+                val backup = File(filesDir, "packs.json.corrupt")
+                if (!backup.exists()) indexFile.copyTo(backup)
+            } catch (ignored: Exception) {
+            }
             mutableListOf()
         }
     }
 
     @Synchronized
-    fun save(packs: List<StickerPack>) {
+    fun save(packs: List<StickerPack>): Boolean {
         val arr = JSONArray()
         for (p in packs) {
             val sArr = JSONArray()
@@ -159,10 +166,21 @@ class PackStore(private val filesDir: File) {
                     .put("stickers", sArr)
             )
         }
-        indexFile.parentFile?.mkdirs()
-        val tmp = File(filesDir, "packs.json.tmp")
-        tmp.writeText(JSONObject().put("packs", arr).toString())
-        tmp.renameTo(indexFile)
+        return try {
+            indexFile.parentFile?.mkdirs()
+            val tmp = File(filesDir, "packs.json.tmp")
+            tmp.writeText(JSONObject().put("packs", arr).toString())
+            if (tmp.renameTo(indexFile)) {
+                true
+            } else {
+                // rename bisa gagal di filesystem tertentu; tulis langsung.
+                indexFile.writeText(tmp.readText())
+                tmp.delete()
+                true
+            }
+        } catch (e: Exception) {
+            false
+        }
     }
 
     fun deletePackFiles(packId: String) {

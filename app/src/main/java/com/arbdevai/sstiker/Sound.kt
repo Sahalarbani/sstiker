@@ -27,9 +27,13 @@ fun validateSound(extension: String, sizeBytes: Long, durationMs: Long): String?
 object SoundOps {
 
     fun displayName(context: Context, uri: Uri): String {
+        try {
         context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
             val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
             if (idx >= 0 && cursor.moveToFirst()) return cursor.getString(idx) ?: ""
+        }
+        } catch (e: Exception) {
+            // nama tidak terbaca; ekstensi akan kosong dan ditolak jujur
         }
         return uri.lastPathSegment ?: ""
     }
@@ -70,9 +74,28 @@ object SoundOps {
         }
         destDir.mkdirs()
         val tmp = File(destDir, "sound_${stickerId}_tmp.$ext")
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            tmp.outputStream().use { input.copyTo(it) }
-        } ?: throw IllegalStateException("File audio tidak bisa dibuka.")
+        // Salin terbatas: file raksasa tidak boleh memenuhi penyimpanan
+        // sebelum sempat divalidasi ukurannya.
+        val input = context.contentResolver.openInputStream(uri)
+            ?: throw IllegalStateException("File audio tidak bisa dibuka.")
+        input.use { stream ->
+            tmp.outputStream().use { output ->
+                val buffer = ByteArray(32 * 1024)
+                var total = 0L
+                while (true) {
+                    val read = stream.read(buffer)
+                    if (read < 0) break
+                    total += read
+                    if (total > WaSpec.SOUND_MAX_BYTES) {
+                        tmp.delete()
+                        throw IllegalStateException(
+                            "Suara lebih dari 1 MB, batas WhatsApp 1 MB."
+                        )
+                    }
+                    output.write(buffer, 0, read)
+                }
+            }
+        }
         val error = validateSound(ext, tmp.length(), durationMs)
         if (error != null) {
             tmp.delete()
@@ -83,7 +106,11 @@ object SoundOps {
         listOf("opus", "m4a").forEach { e ->
             if (e != ext) File(destDir, "sound_$stickerId.$e").delete()
         }
-        tmp.renameTo(dest)
+        if (dest.exists()) dest.delete()
+        if (!tmp.renameTo(dest)) {
+            tmp.copyTo(dest, overwrite = true)
+            tmp.delete()
+        }
         return SoundInfo(ext, dest.length(), durationMs)
     }
 

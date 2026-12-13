@@ -38,14 +38,21 @@ object Updater {
     private const val RELEASES_URL =
         "https://api.github.com/repos/Sahalarbani/sstiker/releases/latest"
 
-    /** Cek rilis terbaru. Null bila tidak ada yang lebih baru / gagal jaringan. */
+    /**
+     * Cek rilis terbaru. Null HANYA bila tidak ada yang lebih baru;
+     * kegagalan jaringan/HTTP melempar exception supaya tidak dikira
+     * "sudah versi terbaru".
+     */
     fun checkLatest(currentVersion: String): UpdateInfo? {
         val conn = URL(RELEASES_URL).openConnection() as HttpURLConnection
+        try {
         conn.setRequestProperty("Accept", "application/vnd.github+json")
         conn.setRequestProperty("User-Agent", "Sstiker")
         conn.connectTimeout = 15000
         conn.readTimeout = 15000
-        if (conn.responseCode != 200) return null
+        if (conn.responseCode != 200) {
+            throw IllegalStateException("Cek update gagal: HTTP ${conn.responseCode}")
+        }
         val json = JSONObject(conn.inputStream.bufferedReader().readText())
         val tag = json.optString("tag_name")
         if (tag.isBlank() || compareSemVer(tag, currentVersion) <= 0) return null
@@ -66,6 +73,9 @@ object Updater {
             }
         }
         return null
+        } finally {
+            conn.disconnect()
+        }
     }
 
     /**
@@ -117,7 +127,10 @@ object Updater {
         }
         verifyApk(context, part)
         val target = File(dir, info.apkName)
-        part.renameTo(target)
+        if (!part.renameTo(target)) {
+            part.copyTo(target, overwrite = true)
+            part.delete()
+        }
         return target
     }
 

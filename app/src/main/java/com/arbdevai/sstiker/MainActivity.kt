@@ -113,23 +113,34 @@ fun AppRoot() {
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    fun persist() { store.save(packs) }
+    fun persist() {
+        if (!store.save(packs)) toast("Gagal menyimpan data paket ke penyimpanan HP.")
+    }
     fun toast(msg: String) { scope.launch { snackbar.showSnackbar(msg) } }
 
     /** Tray otomatis dari stiker pertama; versi data naik tiap isi berubah. */
     fun refreshTray(pack: StickerPack) {
         pack.imageDataVersion++
+        persist()
         val first = pack.stickers.firstOrNull()
         if (pack.trayAuto && first != null) {
-            val bmp = ImageOps.decodeFile(store.stickerFile(pack.id, first.fileName))
-            if (bmp != null) {
-                ImageOps.encodeTrayPng(bmp)?.let { bytes ->
-                    val dir = store.packDir(pack.id).apply { mkdirs() }
-                    File(dir, pack.trayFileName).writeBytes(bytes)
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    try {
+                        val bmp = ImageOps.decodeFile(store.stickerFile(pack.id, first.fileName))
+                            ?: return@withContext false
+                        val bytes = ImageOps.encodeTrayPng(bmp) ?: return@withContext false
+                        val dir = store.packDir(pack.id).apply { mkdirs() }
+                        File(dir, pack.trayFileName).writeBytes(bytes)
+                        true
+                    } catch (e: Exception) {
+                        DebugLog.log(context, "tray", "gagal exception=${e.javaClass.simpleName}")
+                        false
+                    }
                 }
+                if (!ok) toast("Ikon tray gagal dibuat ulang; coba ganti ikon tray manual.")
             }
         }
-        persist()
     }
 
     Scaffold(snackbarHost = { SnackbarHost(snackbar) }, containerColor = Tok.Bg) { padding ->
@@ -160,7 +171,8 @@ fun AppRoot() {
                     },
                     onDuplicate = { pack ->
                         scope.launch {
-                            val copy = withContext(Dispatchers.IO) {
+                            val copy = try {
+                                withContext(Dispatchers.IO) {
                                 val newPack = StickerPack(
                                     id = newId(),
                                     name = (pack.name + " salinan").take(WaSpec.NAME_MAX),
@@ -181,15 +193,22 @@ fun AppRoot() {
                                     st.soundFileName?.let { sn ->
                                         val ext = sn.substringAfterLast('.')
                                         val nn = "sound_$nid.$ext"
-                                        File(srcDir, sn).takeIf { it.exists() }
-                                            ?.copyTo(File(dir, nn), overwrite = true)
-                                        soundName = nn
+                                        val srcSound = File(srcDir, sn)
+                                        if (srcSound.exists()) {
+                                            srcSound.copyTo(File(dir, nn), overwrite = true)
+                                            soundName = nn
+                                        }
                                     }
                                     newPack.stickers.add(
                                         st.copy(id = nid, fileName = nf, soundFileName = soundName)
                                     )
                                 }
                                 newPack
+                                }
+                            } catch (e: Exception) {
+                                DebugLog.log(context, "paket", "duplikat gagal exception=${e.javaClass.simpleName}")
+                                toast("Duplikat paket gagal: ${e.message ?: "penyimpanan bermasalah"}")
+                                return@launch
                             }
                             packs.add(0, copy)
                             persist()
@@ -244,6 +263,7 @@ fun AppRoot() {
                         EditorScreen(
                             initial = bmp,
                             title = if (s.stickerId == null) "Stiker baru" else "Edit stiker",
+                            toast = ::toast,
                             onBack = { screen = Screen.PackDetail(pack.id) },
                             onSave = { rendered ->
                                 scope.launch {
@@ -251,10 +271,11 @@ fun AppRoot() {
                                         ImageOps.encodeStickerWebp(rendered)
                                     }
                                     if (result == null) {
-                                        toast("Gagal: gambar tidak bisa dikompres ke <=100 KB pada 512x512. Coba potong/zoom lebih dekat atau kurangi detail.")
-                                        screen = Screen.PackDetail(pack.id)
+                                        // Tetap di editor supaya hasil edit tidak hilang.
+                                        toast("Gagal: gambar tidak bisa dikompres ke <=100 KB pada 512x512. Coba potong/zoom lebih dekat atau kurangi detail, lalu Simpan lagi.")
                                         return@launch
                                     }
+                                    try {
                                     withContext(Dispatchers.IO) {
                                         val dir = store.packDir(pack.id).apply { mkdirs() }
                                         if (s.stickerId == null) {
@@ -273,6 +294,11 @@ fun AppRoot() {
                                                     old.copy(sizeBytes = result.bytes.size.toLong())
                                             }
                                         }
+                                    }
+                                    } catch (e: Exception) {
+                                        DebugLog.log(context, "simpan", "gagal exception=${e.javaClass.simpleName}")
+                                        toast("Stiker gagal disimpan: ${e.message ?: "penyimpanan bermasalah"}. Hasil edit masih di editor, coba Simpan lagi.")
+                                        return@launch
                                     }
                                     refreshTray(pack)
                                     toast("Stiker tersimpan: ${formatBytes(result.bytes.size.toLong())} (kualitas WebP ${result.quality}).")
@@ -434,7 +460,7 @@ private fun PackRow(
 fun StickerThumb(file: File, modifier: Modifier = Modifier) {
     var bmp by remember(file.absolutePath, file.lastModified()) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(file.absolutePath, file.lastModified()) {
-        bmp = withContext(Dispatchers.IO) { ImageOps.decodeFile(file) }
+        bmp = withContext(Dispatchers.IO) { ImageOps.decodeFile(file, maxSide = 256) }
     }
     Box(
         modifier.clip(RoundedCornerShape(Tok.RadiusS)).background(Tok.Surface2)
@@ -527,10 +553,16 @@ private fun PackDetailScreen(
     ) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
-                val bmp = withContext(Dispatchers.IO) {
-                    ImageOps.decodeUri(context, uri)?.let { ImageOps.fitToSticker(it) }
+                val result = withContext(Dispatchers.IO) {
+                    when (val r = ImageOps.decodeUriResult(context, uri)) {
+                        is DecodeResult.Success -> DecodeResult.Success(ImageOps.fitToSticker(r.bitmap))
+                        is DecodeResult.Failure -> r
+                    }
                 }
-                if (bmp == null) toast("Gambar tidak bisa dibaca.") else onNewSticker(bmp)
+                when (result) {
+                    is DecodeResult.Success -> onNewSticker(result.bitmap)
+                    is DecodeResult.Failure -> toast(result.message)
+                }
             }
         }
     }
@@ -540,20 +572,28 @@ private fun PackDetailScreen(
     ) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
-                val ok = withContext(Dispatchers.IO) {
-                    val bmp = ImageOps.decodeUri(context, uri, 512) ?: return@withContext false
-                    val fitted = ImageOps.fitToSticker(bmp)
-                    val bytes = ImageOps.encodeTrayPng(fitted) ?: return@withContext false
-                    val dir = store.packDir(pack.id).apply { mkdirs() }
-                    File(dir, pack.trayFileName).writeBytes(bytes)
-                    true
+                val failure = withContext(Dispatchers.IO) {
+                    when (val r = ImageOps.decodeUriResult(context, uri, 512)) {
+                        is DecodeResult.Failure -> r.message
+                        is DecodeResult.Success -> try {
+                            val fitted = ImageOps.fitToSticker(r.bitmap)
+                            val bytes = ImageOps.encodeTrayPng(fitted)
+                                ?: return@withContext "Gambar tray tidak bisa jadi 96x96 PNG <=50 KB."
+                            val dir = store.packDir(pack.id).apply { mkdirs() }
+                            File(dir, pack.trayFileName).writeBytes(bytes)
+                            null
+                        } catch (e: Exception) {
+                            DebugLog.log(context, "tray", "gagal exception=${e.javaClass.simpleName}")
+                            "Gambar tray gagal diproses: ${e.message ?: "penyimpanan bermasalah"}"
+                        }
+                    }
                 }
-                if (ok) {
+                if (failure == null) {
                     pack.trayAuto = false
                     onChanged()
                     toast("Ikon tray diganti dari gambar pilihan.")
                 } else {
-                    toast("Gambar tray gagal diproses (harus bisa jadi 96x96 PNG <=50 KB).")
+                    toast(failure)
                 }
             }
         }
@@ -577,6 +617,21 @@ private fun PackDetailScreen(
     fun startAdd(targetPackage: String) {
         val error = validatePackForWhatsApp(pack.name, pack.publisher, pack.stickers.size)
         if (error != null) { toast(error); return }
+        val trayFile = store.stickerFile(pack.id, pack.trayFileName)
+        if (!trayFile.exists() || trayFile.length() == 0L ||
+            trayFile.length() > WaSpec.TRAY_MAX_BYTES
+        ) {
+            toast("Ikon tray belum ada atau terlalu besar. Buka Ganti ikon tray lalu pilih Otomatis/gambar.")
+            return
+        }
+        val missing = pack.stickers.firstOrNull { st ->
+            val f = store.stickerFile(pack.id, st.fileName)
+            !f.exists() || f.length() == 0L || f.length() > WaSpec.STICKER_MAX_BYTES
+        }
+        if (missing != null) {
+            toast("Ada file stiker yang hilang/terlalu besar. Edit ulang atau hapus stiker itu.")
+            return
+        }
         if (packCount > WaSpec.APP_PACKS_MAX) {
             toast("Peringatan: spesifikasi resmi menyebut maks ${WaSpec.APP_PACKS_MAX} paket per aplikasi; WhatsApp bisa menolak paket ini.")
         }

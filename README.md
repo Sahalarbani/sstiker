@@ -22,3 +22,9 @@ Editor stiker WhatsApp tanpa iklan: buat paket stiker sendiri, edit di canvas
 
 Stiker animasi belum ada di v1. Detail spesifikasi resmi yang dipakai ada di
 docs/PRD.md.
+
+## v1.0.1
+
+Perbaikan import gambar: JPG/PNG/WebP/GIF/HEIF dibaca sekali dari Photo
+Picker dengan fallback decoder dan orientasi EXIF; kalau gagal, pesannya
+menyebut sebabnya dan detailnya bisa dibagikan lewat log debug di Tentang.

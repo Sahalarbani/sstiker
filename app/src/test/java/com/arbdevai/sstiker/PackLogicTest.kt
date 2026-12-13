@@ -83,4 +83,55 @@ class PackLogicTest {
         assertFalse(fitsStickerLimit(100 * 1024 + 1))
         assertFalse(fitsStickerLimit(0))
     }
+
+    @Test
+    fun sampleSizeDecode() {
+        assertEquals(1, computeSampleSize(800, 600, 1024))
+        assertEquals(2, computeSampleSize(2048, 1024, 1024))
+        assertEquals(4, computeSampleSize(4000, 3000, 1024))
+        assertEquals(8, computeSampleSize(8000, 100, 1024))
+        // dimensi tidak valid (bounds -1 dari format tidak dikenal): sample 1
+        assertEquals(1, computeSampleSize(-1, -1, 1024))
+        assertEquals(1, computeSampleSize(0, 0, 512))
+    }
+
+    @Test
+    fun orientasiExif() {
+        assertEquals(ExifTransform(0, false), exifTransform(1))
+        assertEquals(ExifTransform(0, true), exifTransform(2))
+        assertEquals(ExifTransform(180, false), exifTransform(3))
+        assertEquals(ExifTransform(90, false), exifTransform(6))
+        assertEquals(ExifTransform(270, false), exifTransform(8))
+        assertEquals(ExifTransform(0, false), exifTransform(0))
+        assertEquals(ExifTransform(0, false), exifTransform(99))
+    }
+
+    @Test
+    fun klasifikasiErrorDecode() {
+        assertEquals(
+            DecodeErrorKind.IZIN_KEDALUWARSA,
+            classifyDecodeException("java.lang.SecurityException"),
+        )
+        assertEquals(
+            DecodeErrorKind.FILE_TIDAK_ADA,
+            classifyDecodeException("java.io.FileNotFoundException"),
+        )
+        assertEquals(
+            DecodeErrorKind.MEMORI_PENUH,
+            classifyDecodeException("java.lang.OutOfMemoryError"),
+        )
+        assertEquals(
+            DecodeErrorKind.LAINNYA,
+            classifyDecodeException("java.io.IOException"),
+        )
+        // pesan spesifik, bukan generik, dan menyebut formatnya
+        assertTrue(
+            decodeErrorMessage(DecodeErrorKind.FORMAT_TIDAK_DIDUKUNG, "image/avif")
+                .contains("image/avif")
+        )
+        assertTrue(
+            decodeErrorMessage(DecodeErrorKind.TERLALU_BESAR, "image/jpeg")
+                .contains("32 MB")
+        )
+    }
 }
