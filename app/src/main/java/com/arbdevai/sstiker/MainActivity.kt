@@ -113,10 +113,10 @@ fun AppRoot() {
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
+    fun toast(msg: String) { scope.launch { snackbar.showSnackbar(msg) } }
     fun persist() {
         if (!store.save(packs)) toast("Gagal menyimpan data paket ke penyimpanan HP.")
     }
-    fun toast(msg: String) { scope.launch { snackbar.showSnackbar(msg) } }
 
     /** Tray otomatis dari stiker pertama; versi data naik tiap isi berubah. */
     fun refreshTray(pack: StickerPack) {
