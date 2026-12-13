@@ -3,7 +3,7 @@
 Editor stiker WhatsApp buatan sendiri karena editor bawaan WA fiturnya minim
 (hanya Batal/Garis luar/Simpan ke galeri/Tambah stiker/Tambah teks/Gambar).
 Tanpa iklan. Package `com.arbdevai.sstiker`, minSdk 26, UI Bahasa Indonesia,
-dark netral murni (#121212/#1E1E1E), aksen hijau WhatsApp solid #25D366.
+dark netral murni varian B Gelap Premium (bg #0F0F0F, surface #1A1A1A, surface2 #222222, border #2A2A2A, teks #F5F5F5, muted #9E9E9E), aksen hijau WhatsApp solid #25D366 hanya untuk aksi utama dan state terpilih.
 
 ## Spesifikasi resmi WhatsApp (terverifikasi 2026-12-14)
 
@@ -82,3 +82,10 @@ akun/cloud, trim audio dari file panjang.
    editor animasi (play/pause, trim, kecepatan, contain/cover, outline +
    mask tongkat ajaib frame pertama + teks semua frame), dialog konflik
    paket statis/animasi, gambar statis ke paket animasi jadi 2 frame identik.
+
+5. v1.2.0 redesign B Gelap Premium (berlangsung, per bagian): Bagian 1 token
+   B + komponen bersama (PrimaryButton/NeutralButton/SectionTitle/
+   CompactSlider/SegmentedControl/StatusText) + Beranda + Detail paket +
+   dialog paket, tanpa rilis publik dan tanpa ubah versi. Bagian 2 editor
+   statis/animasi + dialog lain (termasuk hapus garis luar animasi yang
+   bikin lag) + rilis v1.2.0.

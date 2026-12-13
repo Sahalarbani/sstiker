@@ -19,9 +19,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -36,6 +38,7 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Info
@@ -46,21 +49,16 @@ import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -76,11 +74,11 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -437,45 +435,124 @@ private fun PackListScreen(
     var deleteTarget by remember { mutableStateOf<StickerPack?>(null) }
 
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().padding(Tok.Margin)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(
+            Modifier.fillMaxSize().padding(horizontal = Tok.Margin),
+        ) {
+            Row(
+                Modifier.padding(top = Tok.Space24),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Column(Modifier.weight(1f)) {
-                    Text("Sstiker", style = MaterialTheme.typography.headlineSmall, color = Tok.Text)
                     Text(
-                        "Editor stiker WhatsApp, tanpa iklan.",
-                        style = MaterialTheme.typography.bodySmall, color = Tok.Muted,
+                        "Sstiker",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = Tok.Text,
+                    )
+                    Text(
+                        "Editor stiker WhatsApp, tanpa iklan",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Tok.Muted,
                     )
                 }
-                IconButton(onClick = onAbout) {
-                    Icon(Icons.Filled.Info, contentDescription = "Tentang dan update", tint = Tok.Muted)
-                }
+                AppIconButton(
+                    icon = Icons.Filled.Info,
+                    contentDescription = "Tentang dan update",
+                    onClick = onAbout,
+                )
             }
             availableUpdate?.let { info ->
-                Text(
-                    "Update v${info.version} tersedia - ketuk ikon info untuk unduh.",
-                    style = MaterialTheme.typography.bodySmall, color = Tok.Accent,
-                    modifier = Modifier.padding(top = Tok.GapS).clickable { onAbout() },
-                )
+                Row(
+                    Modifier.fillMaxWidth().padding(top = Tok.Gap)
+                        .clip(RoundedCornerShape(Tok.RadiusS))
+                        .background(Tok.Surface)
+                        .border(Tok.BorderWidth, Tok.Border, RoundedCornerShape(Tok.RadiusS))
+                        .clickable { onAbout() }
+                        .padding(Tok.Gap),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Tok.GapS),
+                ) {
+                    Icon(
+                        Icons.Filled.Info,
+                        contentDescription = null,
+                        tint = Tok.Muted,
+                        modifier = Modifier.size(Tok.Icon),
+                    )
+                    Text(
+                        "Update v${info.version} tersedia. Ketuk untuk unduh.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Tok.Text,
+                    )
+                }
             }
             if (packs.size > WaSpec.APP_PACKS_MAX) {
                 Text(
                     "Catatan: spesifikasi resmi WhatsApp menyebut 1-${WaSpec.APP_PACKS_MAX} paket per aplikasi. " +
                         "Kamu punya ${packs.size} paket lokal; paket di atas ${WaSpec.APP_PACKS_MAX} mungkin ditolak WhatsApp saat ditambah.",
-                    style = MaterialTheme.typography.bodySmall, color = Tok.Danger,
-                    modifier = Modifier.padding(top = Tok.GapS),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Tok.Danger,
+                    modifier = Modifier.padding(top = Tok.Gap),
                 )
             }
             if (packs.isEmpty()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(
+                    Modifier.fillMaxSize(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Box(
+                        Modifier.size(Tok.IconXL).clip(RoundedCornerShape(Tok.Radius))
+                            .background(Tok.Surface)
+                            .border(
+                                Tok.BorderWidth, Tok.Border,
+                                RoundedCornerShape(Tok.Radius),
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Filled.PhotoLibrary,
+                            contentDescription = null,
+                            tint = Tok.Muted,
+                            modifier = Modifier.size(Tok.TraySizeS),
+                        )
+                    }
+                    Spacer(Modifier.height(Tok.Space16))
                     Text(
-                        "Belum ada paket.\nKetuk + untuk buat paket pertama.",
-                        style = MaterialTheme.typography.bodyMedium, color = Tok.Muted,
+                        "Belum ada paket",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Tok.Text,
+                    )
+                    Spacer(Modifier.height(Tok.Space4))
+                    Text(
+                        "Buat paket pertama, lalu tambah gambar atau GIF jadi stiker.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Tok.Muted,
+                    )
+                    Spacer(Modifier.height(Tok.Space24))
+                    PrimaryButton(
+                        text = "Paket baru",
+                        icon = Icons.Filled.Add,
+                        onClick = { showCreate = true },
                     )
                 }
             } else {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = Tok.Space24),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SectionTitle("Paket kamu", Modifier.weight(1f))
+                    Text(
+                        "${packs.size} paket",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Tok.Muted,
+                    )
+                }
                 LazyColumn(
-                    Modifier.padding(top = Tok.Gap),
-                    verticalArrangement = Arrangement.spacedBy(Tok.GapS),
+                    Modifier.weight(1f),
+                    contentPadding = PaddingValues(
+                        top = Tok.Gap,
+                        bottom = Tok.ButtonHeight + Tok.Space24,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(Tok.Gap),
                 ) {
                     items(packs, key = { it.id }) { pack ->
                         PackRow(pack, store, onOpen = { onOpen(pack.id) },
@@ -485,11 +562,14 @@ private fun PackListScreen(
                 }
             }
         }
-        FloatingActionButton(
-            onClick = { showCreate = true },
-            containerColor = Tok.Accent, contentColor = Tok.OnAccent,
-            modifier = Modifier.align(Alignment.BottomEnd).padding(Tok.Margin),
-        ) { Icon(Icons.Filled.Add, contentDescription = "Buat paket") }
+        if (packs.isNotEmpty()) {
+            PrimaryButton(
+                text = "Paket baru",
+                icon = Icons.Filled.Add,
+                onClick = { showCreate = true },
+                modifier = Modifier.align(Alignment.BottomEnd).padding(Tok.Margin),
+            )
+        }
     }
 
     if (showCreate) {
@@ -507,15 +587,35 @@ private fun PackListScreen(
     deleteTarget?.let { pack ->
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
-            title = { Text("Hapus paket?") },
-            text = { Text("Paket \"${pack.name}\" dan ${pack.stickers.size} stikernya dihapus dari Sstiker. Paket yang sudah masuk WhatsApp tidak ikut terhapus di WhatsApp.") },
+            shape = RoundedCornerShape(Tok.Radius),
+            title = {
+                Text(
+                    "Hapus paket?",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Tok.Text,
+                )
+            },
+            text = {
+                Text(
+                    "Paket \"${pack.name}\" dan ${pack.stickers.size} stikernya dihapus dari Sstiker. Paket yang sudah masuk WhatsApp tidak ikut terhapus di WhatsApp.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Tok.Muted,
+                )
+            },
             confirmButton = {
-                TextButton(onClick = { deleteTarget = null; onDelete(pack) }) {
-                    Text("Hapus", color = Tok.Danger)
-                }
+                NeutralButton(
+                    text = "Hapus",
+                    contentColor = Tok.Danger,
+                    height = Tok.ButtonHeightS,
+                    onClick = { deleteTarget = null; onDelete(pack) },
+                )
             },
             dismissButton = {
-                TextButton(onClick = { deleteTarget = null }) { Text("Batal") }
+                NeutralButton(
+                    text = "Batal",
+                    height = Tok.ButtonHeightS,
+                    onClick = { deleteTarget = null },
+                )
             },
             containerColor = Tok.Surface,
         )
@@ -527,37 +627,106 @@ private fun PackRow(
     pack: StickerPack, store: PackStore,
     onOpen: () -> Unit, onDelete: () -> Unit, onDuplicate: () -> Unit,
 ) {
+    val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
+    var waStatus by remember(pack.id, pack.imageDataVersion) {
+        mutableStateOf<Pair<String, Boolean>?>(null)
+    }
+    LaunchedEffect(pack.id, pack.imageDataVersion) {
+        waStatus = withContext(Dispatchers.IO) {
+            val wa = if (WaHelper.isInstalled(context, WaHelper.PKG_WA)) {
+                WaHelper.isWhitelisted(context, pack.id, business = false)
+            } else null
+            val w4b = if (WaHelper.isInstalled(context, WaHelper.PKG_W4B)) {
+                WaHelper.isWhitelisted(context, pack.id, business = true)
+            } else null
+            when {
+                wa == true && w4b == true -> "Sudah di WhatsApp + Business" to true
+                wa == true -> "Sudah di WhatsApp" to true
+                w4b == true -> "Sudah di WhatsApp Business" to true
+                wa == false || w4b == false -> "Belum di WhatsApp" to false
+                else -> "WhatsApp tidak terpasang" to false
+            }
+        }
+    }
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(Tok.Radius))
-            .background(Tok.Surface).clickable { onOpen() }.padding(Tok.Gap),
+            .background(Tok.Surface)
+            .border(Tok.BorderWidth, Tok.Border, RoundedCornerShape(Tok.Radius))
+            .clickable { onOpen() }.padding(Tok.Space16),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Tok.Gap),
     ) {
-        StickerThumb(store.stickerFile(pack.id, pack.trayFileName), Modifier.size(52.dp))
+        StickerThumb(
+            store.stickerFile(pack.id, pack.trayFileName),
+            Modifier.size(Tok.TraySize),
+        )
         Column(Modifier.weight(1f)) {
             Text(pack.name, style = MaterialTheme.typography.titleMedium, color = Tok.Text,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                "${pack.publisher} - ${pack.stickers.size}/${WaSpec.PACK_MAX} stiker" +
-                    if (pack.animated) " - ANIMASI" else "",
+                "${pack.publisher} · ${pack.stickers.size}/${WaSpec.PACK_MAX} stiker",
                 style = MaterialTheme.typography.bodySmall, color = Tok.Muted,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
+            Spacer(Modifier.height(Tok.Space8))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Tok.Space8),
+            ) {
+                SmallBadge(if (pack.animated) "Animasi" else "Statis")
+                waStatus?.let { (label, positive) ->
+                    StatusText(label, positive, Modifier.weight(1f))
+                }
+            }
         }
         Box {
-            IconButton(onClick = { menu = true }) {
-                Icon(Icons.Filled.MoreVert, contentDescription = "Menu paket", tint = Tok.Muted)
-            }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            AppIconButton(
+                icon = Icons.Filled.MoreVert,
+                contentDescription = "Menu paket",
+                onClick = { menu = true },
+                containerColor = Tok.Surface2,
+            )
+            DropdownMenu(
+                expanded = menu,
+                onDismissRequest = { menu = false },
+                containerColor = Tok.Surface,
+                shape = RoundedCornerShape(Tok.RadiusS),
+            ) {
                 DropdownMenuItem(
-                    text = { Text("Duplikat paket") },
-                    leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = null) },
+                    text = {
+                        Text(
+                            "Duplikat paket",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Tok.Text,
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Filled.ContentCopy,
+                            contentDescription = null,
+                            tint = Tok.Muted,
+                            modifier = Modifier.size(Tok.Icon),
+                        )
+                    },
                     onClick = { menu = false; onDuplicate() },
                 )
                 DropdownMenuItem(
-                    text = { Text("Hapus paket") },
-                    leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null) },
+                    text = {
+                        Text(
+                            "Hapus paket",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Tok.Danger,
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Filled.Delete,
+                            contentDescription = null,
+                            tint = Tok.Danger,
+                            modifier = Modifier.size(Tok.Icon),
+                        )
+                    },
                     onClick = { menu = false; onDelete() },
                 )
             }
@@ -572,14 +741,31 @@ fun StickerThumb(file: File, modifier: Modifier = Modifier) {
         bmp = withContext(Dispatchers.IO) { ImageOps.decodeFile(file, maxSide = 256) }
     }
     Box(
-        modifier.clip(RoundedCornerShape(Tok.RadiusS)).background(Tok.Surface2)
-            .border(1.dp, Tok.Outline, RoundedCornerShape(Tok.RadiusS)),
+        modifier.clip(RoundedCornerShape(Tok.ThumbRadius)).background(Tok.Surface2)
+            .border(Tok.BorderWidth, Tok.Border, RoundedCornerShape(Tok.ThumbRadius)),
         contentAlignment = Alignment.Center,
     ) {
         bmp?.let {
             Image(it.asImageBitmap(), contentDescription = null,
                 modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
         }
+    }
+}
+
+/** Meta satu baris di bawah thumbnail: "34 frame · 2,1 dtk · 364KB". */
+private fun stickerMeta(sticker: StickerItem): String {
+    val size = when {
+        sticker.sizeBytes < 1024 -> "${sticker.sizeBytes}B"
+        sticker.sizeBytes < 1024 * 1024 ->
+            "${(sticker.sizeBytes / 1024.0).roundToInt()}KB"
+        else -> "%.1fMB".format(sticker.sizeBytes / (1024.0 * 1024.0))
+            .replace('.', ',')
+    }
+    return if (sticker.animated) {
+        val seconds = "%.1f".format(sticker.durationMs / 1000f).replace('.', ',')
+        "${sticker.frameCount} frame · $seconds dtk · $size"
+    } else {
+        size
     }
 }
 
@@ -590,27 +776,59 @@ private fun PackMetaDialog(
 ) {
     var name by remember { mutableStateOf(initialName) }
     var publisher by remember { mutableStateOf(initialPublisher) }
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = Tok.Accent,
+        unfocusedBorderColor = Tok.Border,
+        focusedLabelColor = Tok.Muted,
+        unfocusedLabelColor = Tok.Muted,
+        cursorColor = Tok.Accent,
+        focusedContainerColor = Tok.Surface2,
+        unfocusedContainerColor = Tok.Surface2,
+        focusedTextColor = Tok.Text,
+        unfocusedTextColor = Tok.Text,
+    )
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title) },
+        shape = RoundedCornerShape(Tok.Radius),
+        title = {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleMedium,
+                color = Tok.Text,
+            )
+        },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(Tok.GapS)) {
+            Column(verticalArrangement = Arrangement.spacedBy(Tok.Gap)) {
                 OutlinedTextField(
                     value = name, onValueChange = { name = it.take(WaSpec.NAME_MAX) },
                     label = { Text("Nama paket") }, singleLine = true,
+                    shape = RoundedCornerShape(Tok.RadiusS),
+                    colors = fieldColors,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = publisher, onValueChange = { publisher = it.take(WaSpec.NAME_MAX) },
                     label = { Text("Penulis") }, singleLine = true,
+                    shape = RoundedCornerShape(Tok.RadiusS),
+                    colors = fieldColors,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(name, publisher) }) { Text("Simpan", color = Tok.Accent) }
+            PrimaryButton(
+                text = "Simpan",
+                height = Tok.ButtonHeightS,
+                onClick = { onConfirm(name, publisher) },
+            )
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } },
+        dismissButton = {
+            NeutralButton(
+                text = "Batal",
+                height = Tok.ButtonHeightS,
+                onClick = onDismiss,
+            )
+        },
         containerColor = Tok.Surface,
     )
 }
@@ -638,6 +856,7 @@ private fun PackDetailScreen(
     var pendingAnimated by remember { mutableStateOf<AnimSource?>(null) }
     var pendingStatic by remember { mutableStateOf<Bitmap?>(null) }
     var waStatus by remember(pack.id, pack.imageDataVersion) { mutableStateOf<String?>(null) }
+    var waLoaded by remember(pack.id, pack.imageDataVersion) { mutableStateOf(false) }
     var refreshTick by remember { mutableStateOf(0) }
 
     BackHandler { onBack() }
@@ -651,13 +870,14 @@ private fun PackDetailScreen(
                 WaHelper.isWhitelisted(context, pack.id, business = true)
             } else null
             when {
-                wa == true && w4b == true -> "Sudah di WhatsApp dan WhatsApp Business."
-                wa == true -> "Sudah di WhatsApp."
-                w4b == true -> "Sudah di WhatsApp Business."
-                wa == false || w4b == false -> "Belum ditambah ke WhatsApp."
-                else -> null
+                wa == true && w4b == true -> "Sudah di WhatsApp dan WhatsApp Business"
+                wa == true -> "Sudah di WhatsApp"
+                w4b == true -> "Sudah di WhatsApp Business"
+                wa == false || w4b == false -> "Belum ditambah ke WhatsApp"
+                else -> "WhatsApp tidak terpasang di HP ini"
             }
         }
+        waLoaded = true
     }
 
     fun handleImport(uri: Uri) {
@@ -768,71 +988,104 @@ private fun PackDetailScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize().padding(Tok.Margin)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.Filled.ArrowBack, contentDescription = "Kembali", tint = Tok.Text)
-            }
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = Tok.Margin),
+        verticalArrangement = Arrangement.spacedBy(Tok.Gap),
+    ) {
+        Row(
+            Modifier.padding(top = Tok.Space12),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Tok.Space8),
+        ) {
+            AppIconButton(
+                icon = Icons.Filled.ArrowBack,
+                contentDescription = "Kembali",
+                onClick = onBack,
+                tint = Tok.Text,
+            )
             Column(Modifier.weight(1f)) {
                 Text(pack.name, style = MaterialTheme.typography.titleMedium, color = Tok.Text,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    "${pack.publisher} - ${pack.stickers.size}/${WaSpec.PACK_MAX} stiker (min ${WaSpec.PACK_MIN})" +
-                        if (pack.animated) " - ANIMASI" else "",
+                    "${pack.publisher} · ${pack.stickers.size}/${WaSpec.PACK_MAX} stiker · " +
+                        if (pack.animated) "Animasi" else "Statis",
                     style = MaterialTheme.typography.bodySmall, color = Tok.Muted,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
-            IconButton(onClick = { showEditMeta = true }) {
-                Icon(Icons.Filled.Edit, contentDescription = "Edit nama paket", tint = Tok.Muted)
+            AppIconButton(
+                icon = Icons.Filled.Edit,
+                contentDescription = "Edit nama paket",
+                onClick = { showEditMeta = true },
+            )
+        }
+        if (waLoaded) {
+            waStatus?.let {
+                StatusText(it, positive = it.startsWith("Sudah"))
             }
         }
-        waStatus?.let {
-            Text(it, style = MaterialTheme.typography.bodySmall, color = Tok.Accent,
-                modifier = Modifier.padding(top = Tok.GapS))
-        }
         Row(
-            Modifier.fillMaxWidth().padding(top = Tok.Gap),
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(Tok.Radius))
+                .background(Tok.Surface)
+                .border(Tok.BorderWidth, Tok.Border, RoundedCornerShape(Tok.Radius))
+                .padding(Tok.Gap),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Tok.GapS),
+            horizontalArrangement = Arrangement.spacedBy(Tok.Gap),
         ) {
-            StickerThumb(store.stickerFile(pack.id, pack.trayFileName), Modifier.size(44.dp))
+            StickerThumb(
+                store.stickerFile(pack.id, pack.trayFileName),
+                Modifier.size(Tok.TraySizeS),
+            )
             Column(Modifier.weight(1f)) {
-                Text("Ikon tray", style = MaterialTheme.typography.titleSmall, color = Tok.Text)
                 Text(
-                    if (pack.trayAuto) "Otomatis dari stiker pertama."
-                    else "Pilihan sendiri.",
+                    "Ikon tray",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = Tok.Text,
+                )
+                Text(
+                    if (pack.trayAuto) "Otomatis dari stiker pertama"
+                    else "Pilihan sendiri",
                     style = MaterialTheme.typography.bodySmall, color = Tok.Muted,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
-            OutlinedButton(
+            NeutralButton(
+                text = "Ganti",
+                height = Tok.ButtonHeightS,
                 onClick = { showTrayPicker = true },
-                shape = RoundedCornerShape(Tok.RadiusS),
-            ) { Text("Ganti", color = Tok.Accent) }
+            )
         }
         Row(
-            Modifier.fillMaxWidth().padding(top = Tok.Gap),
+            Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(Tok.GapS),
         ) {
-            Button(
+            PrimaryButton(
+                text = "Tambah ke WhatsApp",
                 onClick = { startAdd(WaHelper.PKG_WA) },
                 modifier = Modifier.weight(1f),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Tok.Accent, contentColor = Tok.OnAccent),
-                shape = RoundedCornerShape(Tok.RadiusS),
-            ) { Text("Tambah ke WhatsApp", style = MaterialTheme.typography.titleSmall) }
+            )
             if (WaHelper.isInstalled(context, WaHelper.PKG_W4B)) {
-                OutlinedButton(
+                NeutralButton(
+                    text = "Business",
                     onClick = { startAdd(WaHelper.PKG_W4B) },
-                    shape = RoundedCornerShape(Tok.RadiusS),
-                ) { Text("Business", color = Tok.Accent) }
+                )
             }
         }
+        if (pack.stickers.size < WaSpec.PACK_MIN) {
+            Text(
+                "Butuh minimal ${WaSpec.PACK_MIN} stiker untuk ditambah ke WhatsApp.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Tok.Muted,
+            )
+        }
         Row(
-            Modifier.fillMaxWidth().padding(top = Tok.GapS),
+            Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(Tok.GapS),
         ) {
-            OutlinedButton(
+            NeutralButton(
+                text = "Gambar/GIF",
+                icon = Icons.Filled.PhotoLibrary,
+                modifier = Modifier.weight(1f),
                 onClick = {
                     if (pack.stickers.size >= WaSpec.PACK_MAX) {
                         toast("Paket sudah penuh (${WaSpec.PACK_MAX} stiker, batas WhatsApp).")
@@ -844,13 +1097,11 @@ private fun PackDetailScreen(
                         )
                     }
                 },
+            )
+            NeutralButton(
+                text = "Pilih file",
+                icon = Icons.Filled.FolderOpen,
                 modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(Tok.RadiusS),
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = null, tint = Tok.Accent)
-                Text("  Gambar/GIF", color = Tok.Accent)
-            }
-            OutlinedButton(
                 onClick = {
                     if (pack.stickers.size >= WaSpec.PACK_MAX) {
                         toast("Paket sudah penuh (${WaSpec.PACK_MAX} stiker, batas WhatsApp).")
@@ -858,27 +1109,48 @@ private fun PackDetailScreen(
                         filePicker.launch(arrayOf("image/*"))
                     }
                 },
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(Tok.RadiusS),
-            ) {
-                Text("Pilih file", color = Tok.Accent)
-            }
+            )
+        }
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SectionTitle("Stiker", Modifier.weight(1f))
+            Text(
+                "${pack.stickers.size}/${WaSpec.PACK_MAX}",
+                style = MaterialTheme.typography.bodySmall,
+                color = Tok.Muted,
+            )
         }
 
         if (pack.stickers.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Belum ada stiker di paket ini.",
-                    style = MaterialTheme.typography.bodyMedium, color = Tok.Muted)
+            Column(
+                Modifier.fillMaxWidth().weight(1f),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text(
+                    "Belum ada stiker",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Tok.Text,
+                )
+                Spacer(Modifier.height(Tok.Space4))
+                Text(
+                    "Ketuk Gambar/GIF untuk tambah stiker pertama.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Tok.Muted,
+                )
             }
         } else {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(3),
-                contentPadding = PaddingValues(top = Tok.Gap),
-                horizontalArrangement = Arrangement.spacedBy(Tok.GapS),
-                verticalArrangement = Arrangement.spacedBy(Tok.GapS),
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(bottom = Tok.Margin),
+                horizontalArrangement = Arrangement.spacedBy(Tok.Gap),
+                verticalArrangement = Arrangement.spacedBy(Tok.Gap),
             ) {
                 items(pack.stickers, key = { it.id }) { sticker ->
-                    Column {
+                    Column(verticalArrangement = Arrangement.spacedBy(Tok.Space4)) {
                         Box(
                             Modifier.fillMaxWidth().aspectRatio(1f)
                                 .clickable { menuSticker = sticker }
@@ -889,24 +1161,12 @@ private fun PackDetailScreen(
                             )
                         }
                         Text(
-                            buildString {
-                                append(formatBytes(sticker.sizeBytes))
-                                if (sticker.animated) {
-                                    append(
-                                        " - animasi ${sticker.frameCount} frame " +
-                                            "${"%.1f".format(sticker.durationMs / 1000f)} dtk"
-                                    )
-                                }
-                                if (sticker.soundFileName != null) append(" - bersuara")
-                            },
-                            style = MaterialTheme.typography.labelSmall, color = Tok.Muted,
+                            stickerMeta(sticker),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Tok.Muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                        if (sticker.emojis.isNotEmpty()) {
-                            Text(
-                                sticker.emojis.joinToString(" "),
-                                style = MaterialTheme.typography.labelSmall, color = Tok.Muted,
-                            )
-                        }
                     }
                 }
             }
@@ -930,36 +1190,49 @@ private fun PackDetailScreen(
         val index = pack.stickers.indexOfFirst { it.id == sticker.id }
         AlertDialog(
             onDismissRequest = { menuSticker = null },
-            title = { Text("Stiker ${index + 1} - ${formatBytes(sticker.sizeBytes)}") },
+            shape = RoundedCornerShape(Tok.Radius),
+            title = {
+                Text(
+                    "Stiker ${index + 1} · ${stickerMeta(sticker)}",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Tok.Text,
+                )
+            },
             text = {
                 Column {
-                    TextButton(onClick = { menuSticker = null; onEditSticker(sticker) }) {
-                        Icon(Icons.Filled.Edit, contentDescription = null, tint = Tok.Accent)
-                        Text("  Edit ulang", color = Tok.Text)
-                    }
-                    TextButton(onClick = {
-                        menuSticker = null
-                        if (pack.stickers.size >= WaSpec.PACK_MAX) {
-                            toast("Paket sudah penuh (${WaSpec.PACK_MAX} stiker).")
-                        } else {
-                            scope.launch {
-                                withContext(Dispatchers.IO) {
-                                    val src = store.stickerFile(pack.id, sticker.fileName)
-                                    val id = newId()
-                                    val fileName = "$id.webp"
-                                    src.copyTo(store.stickerFile(pack.id, fileName), overwrite = true)
-                                    pack.stickers.add(index + 1, sticker.copy(id = id, fileName = fileName, soundFileName = null, soundSizeBytes = 0, soundDurationMs = 0))
+                    MenuRow(
+                        icon = Icons.Filled.Edit,
+                        text = "Edit ulang",
+                        onClick = { menuSticker = null; onEditSticker(sticker) },
+                    )
+                    MenuRow(
+                        icon = Icons.Filled.ContentCopy,
+                        text = "Duplikat",
+                        onClick = {
+                            menuSticker = null
+                            if (pack.stickers.size >= WaSpec.PACK_MAX) {
+                                toast("Paket sudah penuh (${WaSpec.PACK_MAX} stiker).")
+                            } else {
+                                scope.launch {
+                                    withContext(Dispatchers.IO) {
+                                        val src = store.stickerFile(pack.id, sticker.fileName)
+                                        val id = newId()
+                                        val fileName = "$id.webp"
+                                        src.copyTo(store.stickerFile(pack.id, fileName), overwrite = true)
+                                        pack.stickers.add(index + 1, sticker.copy(id = id, fileName = fileName, soundFileName = null, soundSizeBytes = 0, soundDurationMs = 0))
+                                    }
+                                    onChanged()
+                                    toast("Stiker diduplikat.")
                                 }
-                                onChanged()
-                                toast("Stiker diduplikat.")
                             }
-                        }
-                    }) {
-                        Icon(Icons.Filled.ContentCopy, contentDescription = null, tint = Tok.Accent)
-                        Text("  Duplikat", color = Tok.Text)
-                    }
+                        },
+                    )
                     Row {
-                        TextButton(
+                        MenuRow(
+                            icon = Icons.Filled.KeyboardArrowLeft,
+                            text = "Geser kiri",
+                            modifier = Modifier.weight(1f),
+                            enabled = index > 0,
                             onClick = {
                                 if (index > 0) {
                                     pack.stickers.removeAt(index)
@@ -968,12 +1241,12 @@ private fun PackDetailScreen(
                                 }
                                 menuSticker = null
                             },
-                            enabled = index > 0,
-                        ) {
-                            Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = null, tint = Tok.Accent)
-                            Text("Geser kiri", color = Tok.Text)
-                        }
-                        TextButton(
+                        )
+                        MenuRow(
+                            icon = Icons.Filled.KeyboardArrowRight,
+                            text = "Geser kanan",
+                            modifier = Modifier.weight(1f),
+                            enabled = index in 0 until pack.stickers.lastIndex,
                             onClick = {
                                 if (index in 0 until pack.stickers.lastIndex) {
                                     pack.stickers.removeAt(index)
@@ -982,27 +1255,26 @@ private fun PackDetailScreen(
                                 }
                                 menuSticker = null
                             },
-                            enabled = index in 0 until pack.stickers.lastIndex,
-                        ) {
-                            Text("Geser kanan", color = Tok.Text)
-                            Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null, tint = Tok.Accent)
-                        }
+                        )
                     }
-                    TextButton(onClick = { menuSticker = null; emojiSticker = sticker }) {
-                        Icon(Icons.Filled.Label, contentDescription = null, tint = Tok.Accent)
-                        Text("  Tag emoji" +
-                            if (sticker.emojis.isEmpty()) "" else " (${sticker.emojis.joinToString(" ")})",
-                            color = Tok.Text)
-                    }
-                    TextButton(onClick = { menuSticker = null; soundSticker = sticker }) {
-                        Icon(Icons.Filled.VolumeUp, contentDescription = null, tint = Tok.Accent)
-                        Text("  Suara" +
+                    MenuRow(
+                        icon = Icons.Filled.Label,
+                        text = "Tag emoji" +
+                            if (sticker.emojis.isEmpty()) ""
+                            else " (${sticker.emojis.joinToString(" ")})",
+                        onClick = { menuSticker = null; emojiSticker = sticker },
+                    )
+                    MenuRow(
+                        icon = Icons.Filled.VolumeUp,
+                        text = "Suara" +
                             if (sticker.soundFileName == null) " (belum ada)"
                             else " (${formatBytes(sticker.soundSizeBytes)})",
-                            color = Tok.Text)
-                    }
-                    Row {
-                        TextButton(onClick = {
+                        onClick = { menuSticker = null; soundSticker = sticker },
+                    )
+                    MenuRow(
+                        icon = Icons.Filled.SaveAlt,
+                        text = "Ekspor PNG",
+                        onClick = {
                             menuSticker = null
                             scope.launch {
                                 val msg = withContext(Dispatchers.IO) {
@@ -1014,11 +1286,12 @@ private fun PackDetailScreen(
                                 }
                                 toast(msg)
                             }
-                        }) {
-                            Icon(Icons.Filled.SaveAlt, contentDescription = null, tint = Tok.Accent)
-                            Text("Ekspor PNG", color = Tok.Text)
-                        }
-                        TextButton(onClick = {
+                        },
+                    )
+                    MenuRow(
+                        icon = Icons.Filled.PhotoLibrary,
+                        text = if (sticker.animated) "Ekspor WebP animasi" else "Ekspor WebP",
+                        onClick = {
                             menuSticker = null
                             scope.launch {
                                 val msg = withContext(Dispatchers.IO) {
@@ -1038,14 +1311,12 @@ private fun PackDetailScreen(
                                 }
                                 toast(msg)
                             }
-                        }) {
-                            Icon(Icons.Filled.PhotoLibrary, contentDescription = null, tint = Tok.Accent)
-                            Text(
-                                if (sticker.animated) "Ekspor WebP animasi" else "Ekspor WebP",
-                                color = Tok.Text,
-                            )
-                        }
-                        TextButton(onClick = {
+                        },
+                    )
+                    MenuRow(
+                        icon = Icons.Filled.Share,
+                        text = "Bagikan",
+                        onClick = {
                             menuSticker = null
                             if (sticker.animated) {
                                 shareStickerFile(
@@ -1062,26 +1333,29 @@ private fun PackDetailScreen(
                                     else shareSticker(context, bmp, "sstiker-${sticker.id}")
                                 }
                             }
-                        }) {
-                            Icon(Icons.Filled.Share, contentDescription = null, tint = Tok.Accent)
-                            Text("Bagikan", color = Tok.Text)
-                        }
-                    }
-                    TextButton(onClick = {
-                        menuSticker = null
-                        pack.stickers.removeAll { it.id == sticker.id }
-                        store.stickerFile(pack.id, sticker.fileName).delete()
-                        sticker.soundFileName?.let { store.stickerFile(pack.id, it).delete() }
-                        onChanged()
-                        toast("Stiker dihapus.")
-                    }) {
-                        Icon(Icons.Filled.Delete, contentDescription = null, tint = Tok.Danger)
-                        Text("  Hapus", color = Tok.Danger)
-                    }
+                        },
+                    )
+                    MenuRow(
+                        icon = Icons.Filled.Delete,
+                        text = "Hapus",
+                        contentColor = Tok.Danger,
+                        onClick = {
+                            menuSticker = null
+                            pack.stickers.removeAll { it.id == sticker.id }
+                            store.stickerFile(pack.id, sticker.fileName).delete()
+                            sticker.soundFileName?.let { store.stickerFile(pack.id, it).delete() }
+                            onChanged()
+                            toast("Stiker dihapus.")
+                        },
+                    )
                 }
             },
             confirmButton = {
-                TextButton(onClick = { menuSticker = null }) { Text("Tutup") }
+                NeutralButton(
+                    text = "Tutup",
+                    height = Tok.ButtonHeightS,
+                    onClick = { menuSticker = null },
+                )
             },
             containerColor = Tok.Surface,
         )
@@ -1123,22 +1397,39 @@ private fun PackDetailScreen(
     pendingAnimated?.let { source ->
         AlertDialog(
             onDismissRequest = { pendingAnimated = null },
-            title = { Text("Paket ini statis") },
+            shape = RoundedCornerShape(Tok.Radius),
+            title = {
+                Text(
+                    "Paket ini statis",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Tok.Text,
+                )
+            },
             text = {
                 Text(
                     "WhatsApp mewajibkan satu paket satu jenis: statis atau animasi, " +
                         "tidak boleh campur. GIF/WebP animasi ini (${source.frames.size} frame) " +
-                        "bisa masuk ke paket animasi baru bernama \"${pack.name} Animasi\"."
+                        "bisa masuk ke paket animasi baru bernama \"${pack.name} Animasi\".",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Tok.Muted,
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
-                    pendingAnimated = null
-                    onAnimatedSticker(source, true)
-                }) { Text("Buat paket animasi", color = Tok.Accent) }
+                PrimaryButton(
+                    text = "Buat paket animasi",
+                    height = Tok.ButtonHeightS,
+                    onClick = {
+                        pendingAnimated = null
+                        onAnimatedSticker(source, true)
+                    },
+                )
             },
             dismissButton = {
-                TextButton(onClick = { pendingAnimated = null }) { Text("Batal") }
+                NeutralButton(
+                    text = "Batal",
+                    height = Tok.ButtonHeightS,
+                    onClick = { pendingAnimated = null },
+                )
             },
             containerColor = Tok.Surface,
         )
@@ -1147,25 +1438,42 @@ private fun PackDetailScreen(
     pendingStatic?.let { bmp ->
         AlertDialog(
             onDismissRequest = { pendingStatic = null },
-            title = { Text("Paket ini animasi") },
+            shape = RoundedCornerShape(Tok.Radius),
+            title = {
+                Text(
+                    "Paket ini animasi",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Tok.Text,
+                )
+            },
             text = {
                 Text(
                     "Gambar ini statis, sedangkan paket ini animasi dan WhatsApp " +
                         "melarang campur. Gambar bisa dijadikan stiker animasi " +
-                        "2 frame identik supaya tetap satu jenis."
+                        "2 frame identik supaya tetap satu jenis.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Tok.Muted,
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
-                    pendingStatic = null
-                    onAnimatedSticker(
-                        AnimSource(listOf(bmp, bmp), listOf(500, 500), "statis"),
-                        false,
-                    )
-                }) { Text("Jadikan animasi", color = Tok.Accent) }
+                PrimaryButton(
+                    text = "Jadikan animasi",
+                    height = Tok.ButtonHeightS,
+                    onClick = {
+                        pendingStatic = null
+                        onAnimatedSticker(
+                            AnimSource(listOf(bmp, bmp), listOf(500, 500), "statis"),
+                            false,
+                        )
+                    },
+                )
             },
             dismissButton = {
-                TextButton(onClick = { pendingStatic = null }) { Text("Batal") }
+                NeutralButton(
+                    text = "Batal",
+                    height = Tok.ButtonHeightS,
+                    onClick = { pendingStatic = null },
+                )
             },
             containerColor = Tok.Surface,
         )
@@ -1174,9 +1482,16 @@ private fun PackDetailScreen(
     if (showTrayPicker) {
         AlertDialog(
             onDismissRequest = { showTrayPicker = false },
-            title = { Text("Ikon tray 96x96") },
+            shape = RoundedCornerShape(Tok.Radius),
+            title = {
+                Text(
+                    "Ikon tray 96x96",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Tok.Text,
+                )
+            },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(Tok.GapS)) {
+                Column(verticalArrangement = Arrangement.spacedBy(Tok.Gap)) {
                     Text(
                         "Pilih dari stiker paket ini, atau gambar sendiri. " +
                             "Otomatis dari stiker pertama juga bisa dikembalikan.",
@@ -1226,7 +1541,10 @@ private fun PackDetailScreen(
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(Tok.GapS)) {
-                        OutlinedButton(
+                        NeutralButton(
+                            text = "Dari gambar",
+                            height = Tok.ButtonHeightS,
+                            modifier = Modifier.weight(1f),
                             onClick = {
                                 showTrayPicker = false
                                 trayPicker.launch(
@@ -1234,22 +1552,27 @@ private fun PackDetailScreen(
                                         ActivityResultContracts.PickVisualMedia.ImageOnly)
                                 )
                             },
-                            shape = RoundedCornerShape(Tok.RadiusS),
-                        ) { Text("Dari gambar", color = Tok.Accent) }
-                        OutlinedButton(
+                        )
+                        NeutralButton(
+                            text = "Otomatis",
+                            height = Tok.ButtonHeightS,
+                            modifier = Modifier.weight(1f),
                             onClick = {
                                 showTrayPicker = false
                                 pack.trayAuto = true
                                 onChanged()
                                 toast("Ikon tray kembali otomatis dari stiker pertama.")
                             },
-                            shape = RoundedCornerShape(Tok.RadiusS),
-                        ) { Text("Otomatis", color = Tok.Accent) }
+                        )
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showTrayPicker = false }) { Text("Tutup") }
+                NeutralButton(
+                    text = "Tutup",
+                    height = Tok.ButtonHeightS,
+                    onClick = { showTrayPicker = false },
+                )
             },
             containerColor = Tok.Surface,
         )
