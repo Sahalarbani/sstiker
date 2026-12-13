@@ -1,0 +1,73 @@
+# Sstiker - PRD
+
+Editor stiker WhatsApp buatan sendiri karena editor bawaan WA fiturnya minim
+(hanya Batal/Garis luar/Simpan ke galeri/Tambah stiker/Tambah teks/Gambar).
+Tanpa iklan. Package `com.arbdevai.sstiker`, minSdk 26, UI Bahasa Indonesia,
+dark netral murni (#121212/#1E1E1E), aksen hijau WhatsApp solid #25D366.
+
+## Spesifikasi resmi WhatsApp (terverifikasi 2026-12-14)
+
+Sumber: github.com/WhatsApp/stickers, README Android + StickerContentProvider.java
+(sample resmi), dicek langsung. Audit HP user (DevMCP): WhatsApp 2.26.46.82 punya
+activity `com.whatsapp/.stickers.ui.thirdpartystickers.AddThirdPartyStickerPackActivity`
+untuk action `com.whatsapp.intent.action.ENABLE_STICKER_PACK`, permission signature
+`com.whatsapp.sticker.READ`, provider `com.whatsapp.provider.sticker_whitelist_check`.
+Jadi jalur masuknya API resmi, bukan inject folder/root.
+
+- Stiker tepat 512x512 px, WebP, statis <=100KB (animasi <=500KB, di luar v1).
+- Paket 3-30 stiker, tidak boleh campur statis+animasi. Aplikasi 1-10 paket
+  menurut spec (Sstiker editor: paket lokal boleh lebih, UI memperingatkan jujur).
+- Tray icon 96x96, maks 50KB. Rekomendasi outline 8px putih.
+- Nama/identifier/publisher maks 128 karakter; identifier alfanumerik + `_-.` + spasi.
+- Emoji tag maks 3 per stiker.
+- ContentProvider exported+enabled, readPermission `com.whatsapp.sticker.READ`,
+  authority diawali package name: `com.arbdevai.sstiker.stickercontentprovider`.
+  Empat API: `<authority>/metadata`, `<authority>/metadata/<pack_id>`,
+  `<authority>/stickers/<pack_id>`, `<authority>/stickers_asset/<pack_id>/<file>`.
+- Kolom metadata: sticker_pack_identifier, sticker_pack_name,
+  sticker_pack_publisher, sticker_pack_icon, android_play_store_link,
+  ios_app_download_link, sticker_pack_publisher_email,
+  sticker_pack_publisher_website, sticker_pack_privacy_policy_website,
+  sticker_pack_license_agreement_website, image_data_version,
+  whatsapp_will_not_cache_stickers, animated_sticker_pack.
+- Kolom stickers: sticker_file_name, sticker_emoji (gabung koma),
+  sticker_accessibility_text, sticker_sound_file_name.
+- Intent: action `com.whatsapp.intent.action.ENABLE_STICKER_PACK`, extras
+  sticker_pack_id, sticker_pack_authority, sticker_pack_name. User wajib
+  konfirmasi di dialog WhatsApp. Error validasi kembali lewat extra
+  `validation_error` pada hasil.
+- Whitelist check: `content://com.whatsapp.provider.sticker_whitelist_check/is_whitelisted?authority=...&identifier=...`
+  kolom `result` 0/1. Business: `com.whatsapp.w4b.provider.sticker_whitelist_check`.
+- `image_data_version` wajib naik setiap isi paket berubah (stiker/tray/suara),
+  itu satu-satunya sinyal update ke WhatsApp.
+- avoid_cache deprecated sejak WA 2.25.9.78, WA selalu cache; jangan set flag itu.
+
+### Suara stiker (koreksi scope 2026-12-14)
+
+Repo resmi sekarang mendukung suara opsional per stiker: kolom
+`sticker_sound_file_name`, file diserve lewat `stickers_asset/<pack_id>/<sound_file>`,
+format .opus (Ogg Opus, direkomendasikan) atau .m4a (AAC tanpa edit list),
+maks 1MB, maks 10 detik, mono dinormalisasi dianjurkan. Bunyi butuh WhatsApp
+Android >= 2.26.48.10; WA lebih lama mengabaikan suara dan tetap menambahkan
+paket tanpa suara. WA user 2.26.46.82: paket tetap masuk, suara belum bunyi di
+HP user; penerima dengan WA baru bisa dengar. UI wajib jujur soal ini.
+Jangan sarankan update WA (user melarang).
+
+## Bagian
+
+1. v0.1.0 fondasi: kelola paket, import Photo Picker, editor geser/zoom/putar,
+   export WebP 512 <=100KB loop kualitas, tray 96 PNG <=50KB otomatis,
+   ContentProvider + Tambah ke WhatsApp/Business + status whitelist, CI rilis.
+2. v0.2.0 editor lengkap: layer teks banyak (stroke, font, pill), hapus
+   background (tongkat ajaib flood-fill toleransi, kuas hapus, kuas pulihkan),
+   outline stiker dari alpha mask, gambar bebas, bentuk + mask potong,
+   tempelan gambar kedua, emoji layer, filter, flip/putar 90, undo/redo.
+3. v1.0.0 poles: in-app update GitHub Releases, pilih tray icon, tag emoji
+   maks 3, duplikat paket, ekspor/bagikan stiker tunggal, suara per stiker
+   (import .opus/.m4a tervalidasi + rekam maks 10 detik + pratinjau),
+   layar Tentang/Bantuan, unit test JVM di CI, README.
+
+## Di luar v1 (roadmap, jangan setengah jadi)
+
+Stiker animasi dari video/GIF, hapus background AI/ML Kit, kamera,
+akun/cloud, trim audio dari file panjang.

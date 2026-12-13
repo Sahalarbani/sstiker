@@ -1,0 +1,666 @@
+package com.arbdevai.sstiker
+
+import android.app.Activity
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent { SstikerTheme { AppRoot() } }
+    }
+}
+
+private sealed interface Screen {
+    data object PackList : Screen
+    data class PackDetail(val packId: String) : Screen
+    data class Editor(val packId: String, val stickerId: String?) : Screen
+}
+
+@Composable
+fun AppRoot() {
+    val context = LocalContext.current
+    val store = remember { PackStore(context.filesDir) }
+    val packs = remember { mutableStateListOf<StickerPack>().apply { addAll(store.load()) } }
+    var screen by remember { mutableStateOf<Screen>(Screen.PackList) }
+    var editorBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    fun persist() { store.save(packs) }
+    fun toast(msg: String) { scope.launch { snackbar.showSnackbar(msg) } }
+
+    /** Tray otomatis dari stiker pertama; versi data naik tiap isi berubah. */
+    fun refreshTray(pack: StickerPack) {
+        pack.imageDataVersion++
+        val first = pack.stickers.firstOrNull()
+        if (first != null) {
+            val bmp = ImageOps.decodeFile(store.stickerFile(pack.id, first.fileName))
+            if (bmp != null) {
+                ImageOps.encodeTrayPng(bmp)?.let { bytes ->
+                    val dir = store.packDir(pack.id).apply { mkdirs() }
+                    File(dir, pack.trayFileName).writeBytes(bytes)
+                }
+            }
+        }
+        persist()
+    }
+
+    Scaffold(snackbarHost = { SnackbarHost(snackbar) }, containerColor = Tok.Bg) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding)) {
+            when (val s = screen) {
+                is Screen.PackList -> PackListScreen(
+                    packs = packs,
+                    store = store,
+                    onOpen = { screen = Screen.PackDetail(it) },
+                    onCreate = { name, publisher ->
+                        val pack = StickerPack(id = newId(), name = name, publisher = publisher)
+                        packs.add(0, pack)
+                        store.packDir(pack.id).mkdirs()
+                        persist()
+                        screen = Screen.PackDetail(pack.id)
+                    },
+                    onDelete = { pack ->
+                        packs.remove(pack)
+                        store.deletePackFiles(pack.id)
+                        persist()
+                        toast("Paket \"${pack.name}\" dihapus.")
+                    },
+                    toast = ::toast,
+                )
+                is Screen.PackDetail -> {
+                    val pack = packs.firstOrNull { it.id == s.packId }
+                    if (pack == null) {
+                        screen = Screen.PackList
+                    } else {
+                        PackDetailScreen(
+                            pack = pack,
+                            store = store,
+                            packCount = packs.size,
+                            onBack = { screen = Screen.PackList },
+                            onEditMeta = { name, publisher ->
+                                pack.name = name; pack.publisher = publisher
+                                pack.imageDataVersion++; persist()
+                            },
+                            onChanged = { refreshTray(pack) },
+                            onNewSticker = { bmp ->
+                                editorBitmap = bmp
+                                screen = Screen.Editor(pack.id, null)
+                            },
+                            onEditSticker = { sticker ->
+                                scope.launch {
+                                    val bmp = withContext(Dispatchers.IO) {
+                                        ImageOps.decodeFile(store.stickerFile(pack.id, sticker.fileName))
+                                    }
+                                    if (bmp == null) {
+                                        toast("File stiker tidak bisa dibaca.")
+                                    } else {
+                                        editorBitmap = bmp
+                                        screen = Screen.Editor(pack.id, sticker.id)
+                                    }
+                                }
+                            },
+                            toast = ::toast,
+                        )
+                    }
+                }
+                is Screen.Editor -> {
+                    val pack = packs.firstOrNull { it.id == s.packId }
+                    val bmp = editorBitmap
+                    if (pack == null || bmp == null) {
+                        screen = Screen.PackList
+                    } else {
+                        BackHandler { screen = Screen.PackDetail(pack.id) }
+                        EditorScreen(
+                            initial = bmp,
+                            title = if (s.stickerId == null) "Stiker baru" else "Edit stiker",
+                            onBack = { screen = Screen.PackDetail(pack.id) },
+                            onSave = { rendered ->
+                                scope.launch {
+                                    val result = withContext(Dispatchers.IO) {
+                                        ImageOps.encodeStickerWebp(rendered)
+                                    }
+                                    if (result == null) {
+                                        toast("Gagal: gambar tidak bisa dikompres ke <=100 KB pada 512x512. Coba potong/zoom lebih dekat atau kurangi detail.")
+                                        screen = Screen.PackDetail(pack.id)
+                                        return@launch
+                                    }
+                                    withContext(Dispatchers.IO) {
+                                        val dir = store.packDir(pack.id).apply { mkdirs() }
+                                        if (s.stickerId == null) {
+                                            val id = newId()
+                                            val fileName = "$id.webp"
+                                            File(dir, fileName).writeBytes(result.bytes)
+                                            pack.stickers.add(
+                                                StickerItem(id, fileName, result.bytes.size.toLong())
+                                            )
+                                        } else {
+                                            val idx = pack.stickers.indexOfFirst { it.id == s.stickerId }
+                                            if (idx >= 0) {
+                                                val old = pack.stickers[idx]
+                                                File(dir, old.fileName).writeBytes(result.bytes)
+                                                pack.stickers[idx] =
+                                                    old.copy(sizeBytes = result.bytes.size.toLong())
+                                            }
+                                        }
+                                    }
+                                    refreshTray(pack)
+                                    toast("Stiker tersimpan: ${formatBytes(result.bytes.size.toLong())} (kualitas WebP ${result.quality}).")
+                                    screen = Screen.PackDetail(pack.id)
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PackListScreen(
+    packs: List<StickerPack>,
+    store: PackStore,
+    onOpen: (String) -> Unit,
+    onCreate: (String, String) -> Unit,
+    onDelete: (StickerPack) -> Unit,
+    toast: (String) -> Unit,
+) {
+    var showCreate by remember { mutableStateOf(false) }
+    var deleteTarget by remember { mutableStateOf<StickerPack?>(null) }
+
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().padding(Tok.Margin)) {
+            Text("Sstiker", style = MaterialTheme.typography.headlineSmall, color = Tok.Text)
+            Text(
+                "Editor stiker WhatsApp, tanpa iklan.",
+                style = MaterialTheme.typography.bodySmall, color = Tok.Muted,
+            )
+            if (packs.size > WaSpec.APP_PACKS_MAX) {
+                Text(
+                    "Catatan: spesifikasi resmi WhatsApp menyebut 1-${WaSpec.APP_PACKS_MAX} paket per aplikasi. " +
+                        "Kamu punya ${packs.size} paket lokal; paket di atas ${WaSpec.APP_PACKS_MAX} mungkin ditolak WhatsApp saat ditambah.",
+                    style = MaterialTheme.typography.bodySmall, color = Tok.Danger,
+                    modifier = Modifier.padding(top = Tok.GapS),
+                )
+            }
+            if (packs.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        "Belum ada paket.\nKetuk + untuk buat paket pertama.",
+                        style = MaterialTheme.typography.bodyMedium, color = Tok.Muted,
+                    )
+                }
+            } else {
+                LazyColumn(
+                    Modifier.padding(top = Tok.Gap),
+                    verticalArrangement = Arrangement.spacedBy(Tok.GapS),
+                ) {
+                    items(packs, key = { it.id }) { pack ->
+                        PackRow(pack, store, onOpen = { onOpen(pack.id) },
+                            onDelete = { deleteTarget = pack })
+                    }
+                }
+            }
+        }
+        FloatingActionButton(
+            onClick = { showCreate = true },
+            containerColor = Tok.Accent, contentColor = Tok.OnAccent,
+            modifier = Modifier.align(Alignment.BottomEnd).padding(Tok.Margin),
+        ) { Icon(Icons.Filled.Add, contentDescription = "Buat paket") }
+    }
+
+    if (showCreate) {
+        PackMetaDialog(
+            title = "Paket baru", initialName = "", initialPublisher = "",
+            onDismiss = { showCreate = false },
+            onConfirm = { name, publisher ->
+                showCreate = false
+                if (name.isBlank() || publisher.isBlank()) {
+                    toast("Nama paket dan penulis wajib diisi.")
+                } else onCreate(name.trim(), publisher.trim())
+            },
+        )
+    }
+    deleteTarget?.let { pack ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("Hapus paket?") },
+            text = { Text("Paket \"${pack.name}\" dan ${pack.stickers.size} stikernya dihapus dari Sstiker. Paket yang sudah masuk WhatsApp tidak ikut terhapus di WhatsApp.") },
+            confirmButton = {
+                TextButton(onClick = { deleteTarget = null; onDelete(pack) }) {
+                    Text("Hapus", color = Tok.Danger)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) { Text("Batal") }
+            },
+            containerColor = Tok.Surface,
+        )
+    }
+}
+
+@Composable
+private fun PackRow(
+    pack: StickerPack, store: PackStore,
+    onOpen: () -> Unit, onDelete: () -> Unit,
+) {
+    var menu by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(Tok.Radius))
+            .background(Tok.Surface).clickable { onOpen() }.padding(Tok.Gap),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Tok.Gap),
+    ) {
+        StickerThumb(store.stickerFile(pack.id, pack.trayFileName), Modifier.size(52.dp))
+        Column(Modifier.weight(1f)) {
+            Text(pack.name, style = MaterialTheme.typography.titleMedium, color = Tok.Text,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                "${pack.publisher} - ${pack.stickers.size}/${WaSpec.PACK_MAX} stiker",
+                style = MaterialTheme.typography.bodySmall, color = Tok.Muted,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Box {
+            IconButton(onClick = { menu = true }) {
+                Icon(Icons.Filled.MoreVert, contentDescription = "Menu paket", tint = Tok.Muted)
+            }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(
+                    text = { Text("Hapus paket") },
+                    leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null) },
+                    onClick = { menu = false; onDelete() },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun StickerThumb(file: File, modifier: Modifier = Modifier) {
+    var bmp by remember(file.absolutePath, file.lastModified()) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(file.absolutePath, file.lastModified()) {
+        bmp = withContext(Dispatchers.IO) { ImageOps.decodeFile(file) }
+    }
+    Box(
+        modifier.clip(RoundedCornerShape(Tok.RadiusS)).background(Tok.Surface2)
+            .border(1.dp, Tok.Outline, RoundedCornerShape(Tok.RadiusS)),
+        contentAlignment = Alignment.Center,
+    ) {
+        bmp?.let {
+            Image(it.asImageBitmap(), contentDescription = null,
+                modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+        }
+    }
+}
+
+@Composable
+private fun PackMetaDialog(
+    title: String, initialName: String, initialPublisher: String,
+    onDismiss: () -> Unit, onConfirm: (String, String) -> Unit,
+) {
+    var name by remember { mutableStateOf(initialName) }
+    var publisher by remember { mutableStateOf(initialPublisher) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(Tok.GapS)) {
+                OutlinedTextField(
+                    value = name, onValueChange = { name = it.take(WaSpec.NAME_MAX) },
+                    label = { Text("Nama paket") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = publisher, onValueChange = { publisher = it.take(WaSpec.NAME_MAX) },
+                    label = { Text("Penulis") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(name, publisher) }) { Text("Simpan", color = Tok.Accent) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } },
+        containerColor = Tok.Surface,
+    )
+}
+
+@Composable
+private fun PackDetailScreen(
+    pack: StickerPack,
+    store: PackStore,
+    packCount: Int,
+    onBack: () -> Unit,
+    onEditMeta: (String, String) -> Unit,
+    onChanged: () -> Unit,
+    onNewSticker: (Bitmap) -> Unit,
+    onEditSticker: (StickerItem) -> Unit,
+    toast: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var showEditMeta by remember { mutableStateOf(false) }
+    var menuSticker by remember { mutableStateOf<StickerItem?>(null) }
+    var waStatus by remember(pack.id, pack.imageDataVersion) { mutableStateOf<String?>(null) }
+    var refreshTick by remember { mutableStateOf(0) }
+
+    BackHandler { onBack() }
+
+    LaunchedEffect(pack.id, pack.imageDataVersion, refreshTick) {
+        waStatus = withContext(Dispatchers.IO) {
+            val wa = if (WaHelper.isInstalled(context, WaHelper.PKG_WA)) {
+                WaHelper.isWhitelisted(context, pack.id, business = false)
+            } else null
+            val w4b = if (WaHelper.isInstalled(context, WaHelper.PKG_W4B)) {
+                WaHelper.isWhitelisted(context, pack.id, business = true)
+            } else null
+            when {
+                wa == true && w4b == true -> "Sudah di WhatsApp dan WhatsApp Business."
+                wa == true -> "Sudah di WhatsApp."
+                w4b == true -> "Sudah di WhatsApp Business."
+                wa == false || w4b == false -> "Belum ditambah ke WhatsApp."
+                else -> null
+            }
+        }
+    }
+
+    val photoPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                val bmp = withContext(Dispatchers.IO) {
+                    ImageOps.decodeUri(context, uri)?.let { ImageOps.fitToSticker(it) }
+                }
+                if (bmp == null) toast("Gambar tidak bisa dibaca.") else onNewSticker(bmp)
+            }
+        }
+    }
+
+    val addToWa = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        refreshTick++
+        if (result.resultCode == Activity.RESULT_OK) {
+            toast("Paket ditambah ke WhatsApp.")
+        } else {
+            val error = result.data?.getStringExtra("validation_error")
+            toast(
+                if (!error.isNullOrBlank()) "WhatsApp menolak paket: $error"
+                else "Penambahan dibatalkan atau ditolak WhatsApp."
+            )
+        }
+    }
+
+    fun startAdd(targetPackage: String) {
+        val error = validatePackForWhatsApp(pack.name, pack.publisher, pack.stickers.size)
+        if (error != null) { toast(error); return }
+        if (packCount > WaSpec.APP_PACKS_MAX) {
+            toast("Peringatan: spesifikasi resmi menyebut maks ${WaSpec.APP_PACKS_MAX} paket per aplikasi; WhatsApp bisa menolak paket ini.")
+        }
+        try {
+            addToWa.launch(WaHelper.addPackIntent(pack, targetPackage))
+        } catch (e: Exception) {
+            toast("WhatsApp tidak ditemukan di HP ini.")
+        }
+    }
+
+    Column(Modifier.fillMaxSize().padding(Tok.Margin)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.Filled.ArrowBack, contentDescription = "Kembali", tint = Tok.Text)
+            }
+            Column(Modifier.weight(1f)) {
+                Text(pack.name, style = MaterialTheme.typography.titleMedium, color = Tok.Text,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    "${pack.publisher} - ${pack.stickers.size}/${WaSpec.PACK_MAX} stiker (min ${WaSpec.PACK_MIN})",
+                    style = MaterialTheme.typography.bodySmall, color = Tok.Muted,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            IconButton(onClick = { showEditMeta = true }) {
+                Icon(Icons.Filled.Edit, contentDescription = "Edit nama paket", tint = Tok.Muted)
+            }
+        }
+        waStatus?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = Tok.Accent,
+                modifier = Modifier.padding(top = Tok.GapS))
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(top = Tok.Gap),
+            horizontalArrangement = Arrangement.spacedBy(Tok.GapS),
+        ) {
+            Button(
+                onClick = { startAdd(WaHelper.PKG_WA) },
+                modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Tok.Accent, contentColor = Tok.OnAccent),
+                shape = RoundedCornerShape(Tok.RadiusS),
+            ) { Text("Tambah ke WhatsApp", style = MaterialTheme.typography.titleSmall) }
+            if (WaHelper.isInstalled(context, WaHelper.PKG_W4B)) {
+                OutlinedButton(
+                    onClick = { startAdd(WaHelper.PKG_W4B) },
+                    shape = RoundedCornerShape(Tok.RadiusS),
+                ) { Text("Business", color = Tok.Accent) }
+            }
+        }
+        OutlinedButton(
+            onClick = {
+                if (pack.stickers.size >= WaSpec.PACK_MAX) {
+                    toast("Paket sudah penuh (${WaSpec.PACK_MAX} stiker, batas WhatsApp).")
+                } else {
+                    photoPicker.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                }
+            },
+            modifier = Modifier.fillMaxWidth().padding(top = Tok.GapS),
+            shape = RoundedCornerShape(Tok.RadiusS),
+        ) {
+            Icon(Icons.Filled.Add, contentDescription = null, tint = Tok.Accent)
+            Text("  Stiker dari gambar", color = Tok.Accent)
+        }
+
+        if (pack.stickers.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("Belum ada stiker di paket ini.",
+                    style = MaterialTheme.typography.bodyMedium, color = Tok.Muted)
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
+                contentPadding = PaddingValues(top = Tok.Gap),
+                horizontalArrangement = Arrangement.spacedBy(Tok.GapS),
+                verticalArrangement = Arrangement.spacedBy(Tok.GapS),
+            ) {
+                items(pack.stickers, key = { it.id }) { sticker ->
+                    Column {
+                        Box(
+                            Modifier.fillMaxWidth().aspectRatio(1f)
+                                .clickable { menuSticker = sticker }
+                        ) {
+                            StickerThumb(
+                                store.stickerFile(pack.id, sticker.fileName),
+                                Modifier.fillMaxSize(),
+                            )
+                        }
+                        Text(
+                            formatBytes(sticker.sizeBytes),
+                            style = MaterialTheme.typography.labelSmall, color = Tok.Muted,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showEditMeta) {
+        PackMetaDialog(
+            title = "Edit paket", initialName = pack.name, initialPublisher = pack.publisher,
+            onDismiss = { showEditMeta = false },
+            onConfirm = { name, publisher ->
+                showEditMeta = false
+                if (name.isBlank() || publisher.isBlank()) {
+                    toast("Nama paket dan penulis wajib diisi.")
+                } else onEditMeta(name.trim(), publisher.trim())
+            },
+        )
+    }
+
+    menuSticker?.let { sticker ->
+        val index = pack.stickers.indexOfFirst { it.id == sticker.id }
+        AlertDialog(
+            onDismissRequest = { menuSticker = null },
+            title = { Text("Stiker ${index + 1} - ${formatBytes(sticker.sizeBytes)}") },
+            text = {
+                Column {
+                    TextButton(onClick = { menuSticker = null; onEditSticker(sticker) }) {
+                        Icon(Icons.Filled.Edit, contentDescription = null, tint = Tok.Accent)
+                        Text("  Edit ulang", color = Tok.Text)
+                    }
+                    TextButton(onClick = {
+                        menuSticker = null
+                        if (pack.stickers.size >= WaSpec.PACK_MAX) {
+                            toast("Paket sudah penuh (${WaSpec.PACK_MAX} stiker).")
+                        } else {
+                            scope.launch {
+                                withContext(Dispatchers.IO) {
+                                    val src = store.stickerFile(pack.id, sticker.fileName)
+                                    val id = newId()
+                                    val fileName = "$id.webp"
+                                    src.copyTo(store.stickerFile(pack.id, fileName), overwrite = true)
+                                    pack.stickers.add(index + 1, sticker.copy(id = id, fileName = fileName, soundFileName = null, soundSizeBytes = 0, soundDurationMs = 0))
+                                }
+                                onChanged()
+                                toast("Stiker diduplikat.")
+                            }
+                        }
+                    }) {
+                        Icon(Icons.Filled.ContentCopy, contentDescription = null, tint = Tok.Accent)
+                        Text("  Duplikat", color = Tok.Text)
+                    }
+                    Row {
+                        TextButton(
+                            onClick = {
+                                if (index > 0) {
+                                    pack.stickers.removeAt(index)
+                                    pack.stickers.add(index - 1, sticker)
+                                    onChanged()
+                                }
+                                menuSticker = null
+                            },
+                            enabled = index > 0,
+                        ) {
+                            Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = null, tint = Tok.Accent)
+                            Text("Geser kiri", color = Tok.Text)
+                        }
+                        TextButton(
+                            onClick = {
+                                if (index in 0 until pack.stickers.lastIndex) {
+                                    pack.stickers.removeAt(index)
+                                    pack.stickers.add(index + 1, sticker)
+                                    onChanged()
+                                }
+                                menuSticker = null
+                            },
+                            enabled = index in 0 until pack.stickers.lastIndex,
+                        ) {
+                            Text("Geser kanan", color = Tok.Text)
+                            Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null, tint = Tok.Accent)
+                        }
+                    }
+                    TextButton(onClick = {
+                        menuSticker = null
+                        pack.stickers.removeAll { it.id == sticker.id }
+                        store.stickerFile(pack.id, sticker.fileName).delete()
+                        sticker.soundFileName?.let { store.stickerFile(pack.id, it).delete() }
+                        onChanged()
+                        toast("Stiker dihapus.")
+                    }) {
+                        Icon(Icons.Filled.Delete, contentDescription = null, tint = Tok.Danger)
+                        Text("  Hapus", color = Tok.Danger)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { menuSticker = null }) { Text("Tutup") }
+            },
+            containerColor = Tok.Surface,
+        )
+    }
+}
