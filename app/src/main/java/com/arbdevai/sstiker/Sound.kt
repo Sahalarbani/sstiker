@@ -114,6 +114,21 @@ object SoundOps {
         return SoundInfo(ext, dest.length(), durationMs)
     }
 
+    /** Durasi file audio apa adanya (0 = tidak terbaca), tanpa validasi. */
+    fun probeDurationMs(file: File): Long {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(file.absolutePath)
+            retriever.extractMetadata(
+                MediaMetadataRetriever.METADATA_KEY_DURATION
+            )?.toLongOrNull() ?: 0L
+        } catch (e: Exception) {
+            0L
+        } finally {
+            retriever.release()
+        }
+    }
+
     fun probeFile(file: File): SoundInfo? {
         val ext = file.extension.lowercase()
         val retriever = MediaMetadataRetriever()
