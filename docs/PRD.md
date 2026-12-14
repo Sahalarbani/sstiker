@@ -104,3 +104,13 @@ panjang.
    (tmp, validasi, backup, rename, rollback), badge suara thumbnail,
    validasi file suara aktual sebelum tambah ke WhatsApp, duplikat stiker
    menyalin suara. Rilis v1.3.0 versionCode 7.
+
+7. v1.3.1 perbaikan audio video (2026-12-14): bug HP user video AAC LATM
+   mono 22050Hz sound kosong karena kegagalan remux berbentuk Fail tidak
+   fallback ke transcode. Semua kegagalan remux (Fail/Exception/validasi,
+   kecuali batal) sekarang jatuh ke transcode AAC; csd-0 AAC disintesis
+   bila format extractor tidak membawanya; offset pts audio container
+   dikoreksi di remux+transcode; log debug audio per tahap dengan sebab
+   spesifik. Batas paket pihak ketiga tetap 500KB/10 detik/1MB walau
+   stiker audio native WA tersimpan user melebihinya. Rilis v1.3.1
+   versionCode 8.

@@ -249,3 +249,25 @@
   audio editor, simpan + badge, tambah paket video ke WA 2.26.46.82
   (bergerak + suara bunyi saat ketuk/kirim), duplikat bersuara, validasi
   suara hilang. Itu tes user; jangan install/update WA dari sini.
+- 2026-12-14 BUG audio video v1.3.0 di HP user (DevMCP): paket "audio"
+  1 stiker animasi 97 frame 8066ms dari video 720x1280 AAC LATM mono
+  22050Hz 64kbps, sound kosong; log probe+frame ok lalu audio gagal
+  sebab=AUDIO_GAGAL tanpa baris fallback. TERBUKTI dari code: kegagalan
+  remux berbentuk Fail internal ditangkap catch Fail lalu dilempar keluar,
+  fallback transcode hanya untuk Exception, jadi transcode tidak pernah
+  jalan. DUGAAN akar remux gagal secepat itu: csd-0 AAC hilang dari format
+  extractor (muxer MPEG-4 menolak) dan/atau offset pts audio container
+  membuat semua sample di luar rentang (tertulis=0); log lama tidak cukup
+  membuktikan mana. Audit stiker audio tersimpan WA user sebagai acuan:
+  SavedStickerAudio/*.opus + tabel sticker_audio, contoh webp animasi
+  512x512 100 frame 218.784 byte + opus mono 48kHz ~18kbps 18,37 dtk;
+  native WA melebihi batas paket pihak ketiga (500KB/10dtk) — batas
+  paket kita tetap dipertahankan.
+  Perbaikan v1.3.1 (versionCode 8): semua kegagalan remux (Fail,
+  Exception, validasi) jatuh ke transcode AAC kecuali batal; format muxer
+  dibersihkan + csd-0 AAC disintesis bila hilang (LC 22050 mono = 13 88);
+  koreksi offset pts audio di remux+transcode; decoder transcode diberi
+  profil AAC/IS_ADTS/csd-0 sintesis; log audio per tahap
+  (probe/remux/transcode/validasi) dengan plan/mime/sr/kanal/sebab
+  spesifik/tertulis/fallback, tanpa nama file. Unit test keputusan
+  fallback, offset pts, csd-0.

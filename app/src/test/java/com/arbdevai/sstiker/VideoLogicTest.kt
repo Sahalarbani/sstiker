@@ -203,4 +203,89 @@ class VideoLogicTest {
                 .contains("video/av01"),
         )
     }
+
+    @Test
+    fun fallbackRemuxGagalKeTranscode() {
+        // Bug v1.3.0: remux AAC gagal berbentuk Fail tidak pernah
+        // fallback. Sekarang Fail DAN Exception sama-sama fallback.
+        assertTrue(
+            shouldFallbackToTranscode(
+                AudioPlan.REMUX_M4A, AudioFailureKind.REMUX_FAIL,
+            ),
+        )
+        assertTrue(
+            shouldFallbackToTranscode(
+                AudioPlan.REMUX_M4A, AudioFailureKind.REMUX_EXCEPTION,
+            ),
+        )
+        assertTrue(
+            shouldFallbackToTranscode(
+                AudioPlan.REMUX_OPUS, AudioFailureKind.REMUX_FAIL,
+            ),
+        )
+        // Batal tidak fallback ke jalur apa pun
+        assertFalse(
+            shouldFallbackToTranscode(
+                AudioPlan.REMUX_M4A, AudioFailureKind.CANCELLED,
+            ),
+        )
+        // Transcode gagal = error akhir, tidak ada cadangan lagi
+        assertFalse(
+            shouldFallbackToTranscode(
+                AudioPlan.TRANSCODE_AAC, AudioFailureKind.TRANSCODE_FAIL,
+            ),
+        )
+        assertFalse(
+            shouldFallbackToTranscode(
+                AudioPlan.TANPA_SUARA, AudioFailureKind.REMUX_FAIL,
+            ),
+        )
+        // Urutan percobaan: remux lalu transcode; transcode sendirian
+        assertEquals(
+            listOf(AudioPlan.REMUX_M4A, AudioPlan.TRANSCODE_AAC),
+            audioAttemptPlans(AudioPlan.REMUX_M4A),
+        )
+        assertEquals(
+            listOf(AudioPlan.REMUX_OPUS, AudioPlan.TRANSCODE_AAC),
+            audioAttemptPlans(AudioPlan.REMUX_OPUS),
+        )
+        assertEquals(
+            listOf(AudioPlan.TRANSCODE_AAC),
+            audioAttemptPlans(AudioPlan.TRANSCODE_AAC),
+        )
+    }
+
+    @Test
+    fun offsetPtsAudioDanCsdAac22050Mono() {
+        // pts normal: sample pertama di start / sebelum start / audio
+        // mulai terlambat di dalam rentang -> tidak digeser
+        assertEquals(0L, audioPtsShiftUs(0, 0, 8_066_000))
+        assertEquals(0L, audioPtsShiftUs(1_900_000, 2_000_000, 10_066_000))
+        assertEquals(0L, audioPtsShiftUs(3_000_000, 0, 8_066_000))
+        // offset container: pts pertama jauh sesudah end -> digeser ke start
+        assertEquals(
+            3_600_000_000L,
+            audioPtsShiftUs(3_600_000_000L, 0, 8_066_000),
+        )
+        assertEquals(
+            3_600_000_000L - 2_000_000L,
+            audioPtsShiftUs(3_600_000_000L, 2_000_000, 10_066_000),
+        )
+        // tidak ada sample -> tidak digeser
+        assertEquals(0L, audioPtsShiftUs(-1, 0, 8_066_000))
+        // csd-0 AAC LC 22050Hz mono (kasus nyata user) = 13 88
+        assertEquals(
+            listOf<Byte>(0x13, 0x88.toByte()),
+            aacAudioSpecificConfig(2, 22_050, 1)?.toList(),
+        )
+        // AAC LC 44100 stereo = 12 10
+        assertEquals(
+            listOf<Byte>(0x12, 0x10),
+            aacAudioSpecificConfig(2, 44_100, 2)?.toList(),
+        )
+        assertNull(aacAudioSpecificConfig(2, 12_345, 1))
+        assertNull(aacAudioSpecificConfig(2, 22_050, 0))
+        assertEquals(7, aacSampleRateIndex(22_050))
+        assertEquals(-1, aacSampleRateIndex(12_345))
+    }
 }

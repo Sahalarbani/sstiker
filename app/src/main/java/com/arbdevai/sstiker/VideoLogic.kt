@@ -167,6 +167,87 @@ fun decideAudioPlan(
     }
 }
 
+/** Jenis kegagalan jalur audio untuk keputusan fallback (v1.3.1). */
+enum class AudioFailureKind {
+    /** Kegagalan internal terstruktur dari remux (Fail), mis. 0 sample. */
+    REMUX_FAIL,
+    /** Exception tak terduga dari remux, mis. muxer menolak format. */
+    REMUX_EXCEPTION,
+    /** Transcode sendiri gagal: tidak ada jalur cadangan lagi. */
+    TRANSCODE_FAIL,
+    /** User membatalkan: tidak boleh lanjut ke jalur apa pun. */
+    CANCELLED,
+}
+
+/**
+ * Keputusan fallback audio (v1.3.1, bug kasus AAC 22050 mono): SEMUA
+ * kegagalan remux — Fail internal maupun Exception — jatuh ke transcode
+ * AAC. Sebelumnya Fail langsung dilempar keluar sehingga transcode tidak
+ * pernah jalan. Batal tidak fallback, transcode gagal tidak fallback.
+ */
+fun shouldFallbackToTranscode(plan: AudioPlan, failure: AudioFailureKind): Boolean =
+    plan != AudioPlan.TRANSCODE_AAC && plan != AudioPlan.TANPA_SUARA &&
+        (failure == AudioFailureKind.REMUX_FAIL ||
+            failure == AudioFailureKind.REMUX_EXCEPTION)
+
+/** Urutan jalur audio yang dicoba: jalur awal, lalu transcode cadangan. */
+fun audioAttemptPlans(initial: AudioPlan): List<AudioPlan> =
+    if (initial == AudioPlan.TRANSCODE_AAC || initial == AudioPlan.TANPA_SUARA) {
+        listOf(initial)
+    } else {
+        listOf(initial, AudioPlan.TRANSCODE_AAC)
+    }
+
+/**
+ * Geseran timestamp audio bila pts sample pertama jauh di luar rentang
+ * trim (offset pts container, mis. audio mulai di pts raksasa): pts
+ * efektif = pts mentah - geseran, sehingga sample pertama dianggap di
+ * start trim. Pts normal (sample pertama di sekitar/sebelum start, atau
+ * audio memang mulai terlambat di dalam rentang) tidak digeser supaya
+ * sinkron dengan gambar tetap terjaga.
+ */
+fun audioPtsShiftUs(firstPtsUs: Long, startUs: Long, endUs: Long): Long {
+    if (firstPtsUs < 0 || endUs <= startUs) return 0
+    if (firstPtsUs > endUs) return firstPtsUs - startUs
+    if (firstPtsUs < startUs - (endUs - startUs)) return firstPtsUs - startUs
+    return 0
+}
+
+/** Indeks sample rate AudioSpecificConfig AAC; -1 bila tidak dikenal. */
+fun aacSampleRateIndex(sampleRate: Int): Int = when (sampleRate) {
+    96_000 -> 0
+    88_200 -> 1
+    64_000 -> 2
+    48_000 -> 3
+    44_100 -> 4
+    32_000 -> 5
+    24_000 -> 6
+    22_050 -> 7
+    16_000 -> 8
+    12_000 -> 9
+    11_025 -> 10
+    8_000 -> 11
+    7_350 -> 12
+    else -> -1
+}
+
+/**
+ * AudioSpecificConfig (csd-0) AAC 2 byte dari profil/sample rate/kanal,
+ * untuk track AAC yang format extractor-nya tidak membawa csd-0 (muxer
+ * MPEG-4 dan sebagian decoder menolak AAC tanpa csd-0). Null bila sample
+ * rate/kanal/profil tidak valid. Contoh AAC LC 22050Hz mono = 13 88.
+ */
+fun aacAudioSpecificConfig(
+    profile: Int,
+    sampleRate: Int,
+    channels: Int,
+): ByteArray? {
+    val index = aacSampleRateIndex(sampleRate)
+    if (index < 0 || profile !in 1..4 || channels !in 1..7) return null
+    val value = (profile shl 11) or (index shl 7) or (channels shl 3)
+    return byteArrayOf((value shr 8).toByte(), value.toByte())
+}
+
 /** Ekstensi file hasil per jalur audio; null untuk tanpa suara. */
 fun audioPlanExtension(plan: AudioPlan): String? = when (plan) {
     AudioPlan.TANPA_SUARA -> null

@@ -83,11 +83,23 @@ sealed interface VideoAudioResult {
 
 object VideoEngine {
 
-    private class Fail(val error: VideoError) : Exception(error.message)
+    private class Fail(
+        val error: VideoError,
+        /** Sebab internal spesifik untuk log, mis. remux_no_samples. */
+        val reason: String = "",
+    ) : Exception(error.message)
+
     private class CancelledSignal : Exception()
 
-    private fun fail(kind: VideoErrorKind, mime: String? = null): Nothing =
-        throw Fail(VideoError(kind, videoErrorMessage(kind, mime)))
+    private fun fail(
+        kind: VideoErrorKind,
+        mime: String? = null,
+        reason: String = "",
+    ): Nothing =
+        throw Fail(VideoError(kind, videoErrorMessage(kind, mime)), reason)
+
+    /** Hasil tulis audio: durasi hasil + jumlah sample tertulis (log). */
+    private class AudioWriteResult(val durationMs: Long, val written: Int)
 
     private class ProbeInternal(
         val info: VideoInfo,
@@ -702,6 +714,13 @@ object VideoEngine {
         isCancelled: () -> Boolean = { false },
     ): VideoAudioResult {
         var tmpFile: File? = null
+        // Konteks log tahap: log lama "audio gagal sebab=AUDIO_GAGAL"
+        // tidak cukup untuk diagnosis (kasus AAC 22050 mono v1.3.0).
+        var stage = "probe"
+        var logMime = "-"
+        var logSampleRate = 0
+        var logChannels = 0
+        var currentPlan: AudioPlan? = null
         try {
             // Probe dulu untuk keputusan jalur + trim yang sama dengan frame.
             val info = when (val probe = probe(context, uri)) {
@@ -712,102 +731,163 @@ object VideoEngine {
                 DebugLog.log(context, "video", "audio tidak_ada mime=${info.videoMime}")
                 return VideoAudioResult.NoAudio
             }
+            logMime = info.audioMime
+            logSampleRate = info.audioSampleRate
+            logChannels = info.audioChannels
             val trim = clampTrim(info.durationMs, startMs, durationMs)
-                ?: fail(VideoErrorKind.RENTANG_TIDAK_VALID)
-            var plan = decideAudioPlan(
+                ?: fail(VideoErrorKind.RENTANG_TIDAK_VALID, reason = "trim_tidak_valid")
+            val initialPlan = decideAudioPlan(
                 info.audioMime, Build.VERSION.SDK_INT,
                 info.audioBitRate, trim.durationMs,
             )
             val parent = destFileWithoutExtension.parentFile
-                ?: fail(VideoErrorKind.AUDIO_GAGAL)
+                ?: fail(VideoErrorKind.AUDIO_GAGAL, reason = "dest_tanpa_parent")
             parent.mkdirs()
             val baseName = destFileWithoutExtension.name
-
-            var knownDurationMs = 0L
-            var ext = "m4a"
-            try {
-                ext = audioPlanExtension(plan) ?: fail(VideoErrorKind.AUDIO_GAGAL)
-                val tmp = File(parent, "$baseName.tmp.$ext")
-                tmpFile = tmp
-                if (tmp.exists()) tmp.delete()
-                knownDurationMs = when (plan) {
-                    AudioPlan.REMUX_M4A, AudioPlan.REMUX_OPUS -> remuxAudio(
-                        context, uri, trim, plan, tmp, onProgress, isCancelled,
-                    )
-                    AudioPlan.TRANSCODE_AAC -> transcodeAudio(
-                        context, uri, trim, tmp, onProgress, isCancelled,
-                    )
-                    AudioPlan.TANPA_SUARA -> fail(VideoErrorKind.AUDIO_GAGAL)
-                }
-            } catch (e: CancelledSignal) {
-                throw e
-            } catch (e: Fail) {
-                throw e
-            } catch (e: Exception) {
-                // Remux ditolak muxer (mis. csd Opus tidak lengkap):
-                // jatuh ke transcode AAC, dicatat di log.
-                if (plan == AudioPlan.TRANSCODE_AAC) throw e
-                DebugLog.log(
-                    context, "video",
-                    "audio remux gagal plan=$plan exception=${e.javaClass.simpleName} " +
-                        "fallback=transcode_aac",
-                )
-                tmpFile?.delete()
-                plan = AudioPlan.TRANSCODE_AAC
-                ext = "m4a"
-                val tmp = File(parent, "$baseName.tmp.$ext")
-                tmpFile = tmp
-                if (tmp.exists()) tmp.delete()
-                knownDurationMs = transcodeAudio(
-                    context, uri, trim, tmp, onProgress, isCancelled,
-                )
-            }
-
-            val tmp = tmpFile ?: fail(VideoErrorKind.AUDIO_GAGAL)
-            val sizeBytes = if (tmp.exists()) tmp.length() else 0
-            val retrieverDurationMs = probeDurationMs(tmp)
-            val durationForValidate = if (retrieverDurationMs > 0) {
-                retrieverDurationMs
-            } else {
-                knownDurationMs
-            }
-            val validationError = validateSound(ext, sizeBytes, durationForValidate)
-            if (validationError != null) {
-                tmp.delete()
-                DebugLog.log(
-                    context, "video",
-                    "audio validasi gagal plan=$plan ext=$ext ukuran=$sizeBytes " +
-                        "durasiMs=$durationForValidate",
-                )
-                return VideoAudioResult.Failure(
-                    VideoError(VideoErrorKind.AUDIO_GAGAL, validationError),
-                )
-            }
-            val dest = File(parent, "$baseName.$ext")
-            // Hapus suara lama format lain supaya tidak ada file yatim.
-            for (other in listOf("opus", "m4a")) {
-                if (other != ext) File(parent, "$baseName.$other").delete()
-            }
-            if (dest.exists()) dest.delete()
-            if (!tmp.renameTo(dest)) {
-                tmp.copyTo(dest, overwrite = true)
-                tmp.delete()
-            }
-            tmpFile = null
             DebugLog.log(
                 context, "video",
-                "audio ok plan=$plan ext=$ext ukuran=${dest.length()} " +
-                    "durasiMs=$durationForValidate trim=${trim.startMs}+${trim.durationMs}ms",
+                "audio mulai plan=$initialPlan mime=$logMime sr=$logSampleRate " +
+                    "kanal=$logChannels trim=${trim.startMs}+${trim.durationMs}ms",
             )
-            return VideoAudioResult.Success(
-                dest, SoundInfo(ext, dest.length(), durationForValidate), plan,
-            )
+
+            // v1.3.1: SEMUA kegagalan remux (Fail internal maupun
+            // Exception, termasuk hasil tidak lolos validasi) jatuh ke
+            // transcode AAC. Sebelumnya catch Fail langsung melempar
+            // keluar sehingga fallback tidak pernah jalan untuk
+            // kegagalan remux berbentuk Fail (0 sample, encrypted,
+            // format null) — persis bug video AAC 22050 mono user.
+            val attempts = audioAttemptPlans(initialPlan)
+            for ((attemptIndex, plan) in attempts.withIndex()) {
+                currentPlan = plan
+                stage = if (plan == AudioPlan.TRANSCODE_AAC) "transcode" else "remux"
+                val isLastAttempt = attemptIndex == attempts.lastIndex
+                try {
+                    val ext = audioPlanExtension(plan)
+                        ?: fail(
+                            VideoErrorKind.AUDIO_GAGAL,
+                            reason = "plan_tanpa_ekstensi",
+                        )
+                    val tmp = File(parent, "$baseName.tmp.$ext")
+                    tmpFile = tmp
+                    if (tmp.exists()) tmp.delete()
+                    val written = when (plan) {
+                        AudioPlan.REMUX_M4A, AudioPlan.REMUX_OPUS -> remuxAudio(
+                            context, uri, trim, plan, tmp, onProgress, isCancelled,
+                        )
+                        AudioPlan.TRANSCODE_AAC -> transcodeAudio(
+                            context, uri, trim, tmp, onProgress, isCancelled,
+                        )
+                        AudioPlan.TANPA_SUARA -> fail(
+                            VideoErrorKind.AUDIO_GAGAL,
+                            reason = "plan_tanpa_suara",
+                        )
+                    }
+                    stage = "validasi"
+                    val sizeBytes = if (tmp.exists()) tmp.length() else 0
+                    val retrieverDurationMs = probeDurationMs(tmp)
+                    val durationForValidate = if (retrieverDurationMs > 0) {
+                        retrieverDurationMs
+                    } else {
+                        written.durationMs
+                    }
+                    val validationError =
+                        validateSound(ext, sizeBytes, durationForValidate)
+                    if (validationError != null) {
+                        throw Fail(
+                            VideoError(VideoErrorKind.AUDIO_GAGAL, validationError),
+                            "validasi_gagal ukuran=$sizeBytes " +
+                                "durasiMs=$durationForValidate tertulis=${written.written}",
+                        )
+                    }
+                    val dest = File(parent, "$baseName.$ext")
+                    // Hapus suara lama format lain supaya tidak ada file yatim.
+                    for (other in listOf("opus", "m4a")) {
+                        if (other != ext) File(parent, "$baseName.$other").delete()
+                    }
+                    if (dest.exists()) dest.delete()
+                    if (!tmp.renameTo(dest)) {
+                        tmp.copyTo(dest, overwrite = true)
+                        tmp.delete()
+                    }
+                    tmpFile = null
+                    DebugLog.log(
+                        context, "video",
+                        "audio ok tahap=$stage plan=$plan mime=$logMime " +
+                            "sr=$logSampleRate kanal=$logChannels ext=$ext " +
+                            "ukuran=${dest.length()} durasiMs=$durationForValidate " +
+                            "tertulis=${written.written} " +
+                            "trim=${trim.startMs}+${trim.durationMs}ms",
+                    )
+                    return VideoAudioResult.Success(
+                        dest, SoundInfo(ext, dest.length(), durationForValidate), plan,
+                    )
+                } catch (e: CancelledSignal) {
+                    // Batal tidak fallback ke jalur apa pun.
+                    throw e
+                } catch (e: Fail) {
+                    tmpFile?.delete()
+                    tmpFile = null
+                    val failureKind = if (plan == AudioPlan.TRANSCODE_AAC) {
+                        AudioFailureKind.TRANSCODE_FAIL
+                    } else {
+                        AudioFailureKind.REMUX_FAIL
+                    }
+                    val fallback = !isLastAttempt &&
+                        shouldFallbackToTranscode(plan, failureKind)
+                    DebugLog.log(
+                        context, "video",
+                        "audio tahap=$stage plan=$plan mime=$logMime " +
+                            "sr=$logSampleRate kanal=$logChannels hasil=gagal " +
+                            "sebab=${e.reason.ifBlank { e.error.kind.name }} " +
+                            "fallback=" +
+                            if (fallback) "transcode_aac" else "tidak_ada",
+                    )
+                    if (!fallback) throw e
+                } catch (e: Exception) {
+                    tmpFile?.delete()
+                    tmpFile = null
+                    val failureKind = if (plan == AudioPlan.TRANSCODE_AAC) {
+                        AudioFailureKind.TRANSCODE_FAIL
+                    } else {
+                        AudioFailureKind.REMUX_EXCEPTION
+                    }
+                    val fallback = !isLastAttempt &&
+                        shouldFallbackToTranscode(plan, failureKind)
+                    DebugLog.log(
+                        context, "video",
+                        "audio tahap=$stage plan=$plan mime=$logMime " +
+                            "sr=$logSampleRate kanal=$logChannels hasil=gagal " +
+                            "sebab=exception:${e.javaClass.simpleName} fallback=" +
+                            if (fallback) "transcode_aac" else "tidak_ada",
+                    )
+                    if (!fallback) {
+                        throw Fail(
+                            VideoError(
+                                VideoErrorKind.AUDIO_GAGAL,
+                                videoErrorMessage(VideoErrorKind.AUDIO_GAGAL),
+                            ),
+                            "tahap_${stage}_exception:${e.javaClass.simpleName}",
+                        )
+                    }
+                }
+            }
+            // Tidak tercapai: percobaan terakhir selalu return/throw.
+            fail(VideoErrorKind.AUDIO_GAGAL, reason = "semua_jalur_gagal")
         } catch (e: CancelledSignal) {
             tmpFile?.delete()
+            DebugLog.log(
+                context, "video",
+                "audio batal tahap=$stage plan=$currentPlan mime=$logMime",
+            )
             return VideoAudioResult.Cancelled
         } catch (e: Fail) {
             tmpFile?.delete()
-            DebugLog.log(context, "video", "audio gagal sebab=${e.error.kind}")
+            DebugLog.log(
+                context, "video",
+                "audio gagal tahap=$stage plan=$currentPlan mime=$logMime " +
+                    "sr=$logSampleRate kanal=$logChannels " +
+                    "sebab=${e.reason.ifBlank { e.error.kind.name }}",
+            )
             return VideoAudioResult.Failure(e.error)
         } catch (e: OutOfMemoryError) {
             tmpFile?.delete()
@@ -821,7 +901,9 @@ object VideoEngine {
             tmpFile?.delete()
             DebugLog.log(
                 context, "video",
-                "audio gagal exception=${e.javaClass.simpleName}",
+                "audio gagal tahap=$stage plan=$currentPlan mime=$logMime " +
+                    "sr=$logSampleRate kanal=$logChannels " +
+                    "sebab=exception:${e.javaClass.simpleName}",
             )
             return VideoAudioResult.Failure(
                 VideoError(
@@ -859,7 +941,7 @@ object VideoEngine {
         tmpFile: File,
         onProgress: (Int, Int) -> Unit,
         isCancelled: () -> Boolean,
-    ): Long {
+    ): AudioWriteResult {
         val extractor = MediaExtractor()
         var muxer: MediaMuxer? = null
         var muxerStarted = false
@@ -867,14 +949,54 @@ object VideoEngine {
             openExtractor(context, uri, extractor)
             val internal = probeInternal(context, uri, extractor)
             val audioFormat = internal.audioFormat
-                ?: fail(VideoErrorKind.AUDIO_GAGAL)
+                ?: fail(VideoErrorKind.AUDIO_GAGAL, reason = "remux_format_null")
             extractor.selectTrack(internal.audioTrack)
             val outputFormat = when (plan) {
                 AudioPlan.REMUX_OPUS -> MediaMuxer.OutputFormat.MUXER_OUTPUT_OGG
                 else -> MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
             }
             muxer = MediaMuxer(tmpFile.absolutePath, outputFormat)
-            val trackIndex = muxer.addTrack(audioFormat)
+            // Format bersih untuk muxer: format extractor membawa kunci
+            // ekstra (durasi, max-input-size) dan untuk AAC dari sebagian
+            // container csd-0-nya hilang, padahal muxer MPEG-4 menolak
+            // AAC tanpa AudioSpecificConfig. csd-0 yang hilang disintesis
+            // dari profil/sample rate/kanal (mis. LC 22050 mono).
+            val muxFormat = MediaFormat.createAudioFormat(
+                internal.info.audioMime ?: "audio/mp4a-latm",
+                internal.info.audioSampleRate.coerceAtLeast(8000),
+                internal.info.audioChannels.coerceAtLeast(1),
+            )
+            copyCsd(audioFormat, muxFormat)
+            var csdState = if (hasCsd(audioFormat, "csd-0")) "ada" else "tidak_ada"
+            if (internal.info.audioMime == "audio/mp4a-latm" &&
+                !hasCsd(audioFormat, "csd-0")
+            ) {
+                val profile = formatInt(
+                    audioFormat, MediaFormat.KEY_AAC_PROFILE, 2,
+                ).let { if (it in 1..4) it else 2 }
+                val asc = aacAudioSpecificConfig(
+                    profile,
+                    internal.info.audioSampleRate,
+                    internal.info.audioChannels.coerceAtLeast(1),
+                )
+                if (asc != null) {
+                    muxFormat.setByteBuffer("csd-0", ByteBuffer.wrap(asc))
+                    csdState = "sintesis"
+                }
+            }
+            if (internal.info.audioBitRate > 0) {
+                muxFormat.setInteger(
+                    MediaFormat.KEY_BIT_RATE, internal.info.audioBitRate,
+                )
+            }
+            DebugLog.log(
+                context, "video",
+                "audio tahap=remux mulai plan=$plan " +
+                    "mime=${internal.info.audioMime} " +
+                    "sr=${internal.info.audioSampleRate} " +
+                    "kanal=${internal.info.audioChannels} csd0=$csdState",
+            )
+            val trackIndex = muxer.addTrack(muxFormat)
             muxer.start()
             muxerStarted = true
 
@@ -890,19 +1012,38 @@ object VideoEngine {
             val buffer = ByteBuffer.allocate(512 * 1024)
             val bufferInfo = MediaCodec.BufferInfo()
             extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            // Offset pts container: sample pertama jauh di luar rentang
+            // trim berarti pts audio digeser konstanta; tanpa koreksi
+            // semua sample terbuang dan tertulis=0 (dugaan akar kasus
+            // AAC user, selain csd-0 hilang).
+            val ptsShiftUs = audioPtsShiftUs(extractor.sampleTime, startUs, endUs)
+            if (ptsShiftUs != 0L) {
+                DebugLog.log(
+                    context, "video",
+                    "audio tahap=remux pts_offset shiftUs=$ptsShiftUs " +
+                        "samplePertamaUs=${extractor.sampleTime}",
+                )
+            }
             var written = 0
+            var seen = 0
             var lastPtsUs = -1L
             // Geser dari sample pertama yang masuk supaya timestamp file
             // mulai persis 0 (tanpa edit list / jeda awal di m4a).
             var firstPtsUs = -1L
             while (true) {
                 if (isCancelled()) throw CancelledSignal()
-                val ptsUs = extractor.sampleTime
-                if (ptsUs < 0 || ptsUs >= endUs) break
+                val rawPtsUs = extractor.sampleTime
+                if (rawPtsUs < 0) break
+                val ptsUs = rawPtsUs - ptsShiftUs
+                if (ptsUs >= endUs) break
+                seen++
                 if (extractor.sampleFlags and
                     MediaExtractor.SAMPLE_FLAG_ENCRYPTED != 0
                 ) {
-                    fail(VideoErrorKind.AUDIO_GAGAL)
+                    fail(
+                        VideoErrorKind.AUDIO_GAGAL,
+                        reason = "remux_sample_encrypted tertulis=$written",
+                    )
                 }
                 if (audioSampleIncluded(ptsUs, startUs, endUs, frameDurationUs)) {
                     buffer.clear()
@@ -929,12 +1070,20 @@ object VideoEngine {
                 }
                 if (!extractor.advance()) break
             }
-            if (written == 0) fail(VideoErrorKind.AUDIO_GAGAL)
+            if (written == 0) {
+                fail(
+                    VideoErrorKind.AUDIO_GAGAL,
+                    reason = "remux_no_samples terlihat=$seen " +
+                        "shiftUs=$ptsShiftUs",
+                )
+            }
             muxer.stop()
             muxerStarted = false
             onProgress(trim.durationMs.toInt(), trim.durationMs.toInt())
             val tailUs = if (frameDurationUs > 0) frameDurationUs else 0
-            return (lastPtsUs - firstPtsUs + tailUs) / 1000
+            return AudioWriteResult(
+                (lastPtsUs - firstPtsUs + tailUs) / 1000, written,
+            )
         } finally {
             if (muxerStarted) {
                 try {
@@ -962,17 +1111,19 @@ object VideoEngine {
         tmpFile: File,
         onProgress: (Int, Int) -> Unit,
         isCancelled: () -> Boolean,
-    ): Long {
+    ): AudioWriteResult {
         val pcm = decodeAudioToMonoPcm(context, uri, trim, onProgress, isCancelled)
         val targetRate = 44_100
         val resampled = resampleMono(pcm.samples, pcm.sampleRate, targetRate)
         val capped = resampled.copyOf(
             minOf(resampled.size, capTranscodeSamples(trim.durationMs, targetRate)),
         )
-        if (capped.isEmpty()) fail(VideoErrorKind.AUDIO_GAGAL)
-        encodeAacMono(capped, targetRate, tmpFile, isCancelled)
+        if (capped.isEmpty()) {
+            fail(VideoErrorKind.AUDIO_GAGAL, reason = "transcode_pcm_kosong")
+        }
+        val written = encodeAacMono(capped, targetRate, tmpFile, isCancelled)
         onProgress(trim.durationMs.toInt(), trim.durationMs.toInt())
-        return capped.size.toLong() * 1000 / targetRate
+        return AudioWriteResult(capped.size.toLong() * 1000 / targetRate, written)
     }
 
     private class MonoPcm(val samples: ShortArray, val sampleRate: Int)
@@ -990,14 +1141,21 @@ object VideoEngine {
             openExtractor(context, uri, extractor)
             val internal = probeInternal(context, uri, extractor)
             val audioFormat = internal.audioFormat
-                ?: fail(VideoErrorKind.AUDIO_GAGAL)
-            val mime = internal.info.audioMime ?: fail(VideoErrorKind.AUDIO_GAGAL)
+                ?: fail(
+                    VideoErrorKind.AUDIO_GAGAL,
+                    reason = "transcode_format_null",
+                )
+            val mime = internal.info.audioMime
+                ?: fail(VideoErrorKind.AUDIO_GAGAL, reason = "transcode_mime_null")
             extractor.selectTrack(internal.audioTrack)
 
             val decoder = try {
                 MediaCodec.createDecoderByType(mime)
             } catch (e: Exception) {
-                fail(VideoErrorKind.AUDIO_GAGAL)
+                fail(
+                    VideoErrorKind.AUDIO_GAGAL,
+                    reason = "transcode_decoder_create:${e.javaClass.simpleName}",
+                )
             }
             codec = decoder
             val format = MediaFormat.createAudioFormat(
@@ -1006,6 +1164,34 @@ object VideoEngine {
                 internal.info.audioChannels.coerceAtLeast(1),
             )
             copyCsd(audioFormat, format)
+            // AAC LATM (kasus nyata 22050Hz mono): decoder butuh profil +
+            // csd-0; bila extractor tidak membawanya, sintesis dari
+            // profil/sample rate/kanal supaya configure tidak gagal.
+            var csdState = if (hasCsd(audioFormat, "csd-0")) "ada" else "tidak_ada"
+            if (mime == "audio/mp4a-latm") {
+                val profile = formatInt(
+                    audioFormat, MediaFormat.KEY_AAC_PROFILE, 2,
+                ).let { if (it in 1..4) it else 2 }
+                format.setInteger(MediaFormat.KEY_AAC_PROFILE, profile)
+                format.setInteger(MediaFormat.KEY_IS_ADTS, 0)
+                if (!hasCsd(audioFormat, "csd-0")) {
+                    val asc = aacAudioSpecificConfig(
+                        profile,
+                        internal.info.audioSampleRate,
+                        internal.info.audioChannels.coerceAtLeast(1),
+                    )
+                    if (asc != null) {
+                        format.setByteBuffer("csd-0", ByteBuffer.wrap(asc))
+                        csdState = "sintesis"
+                    }
+                }
+            }
+            DebugLog.log(
+                context, "video",
+                "audio tahap=transcode_decode mulai mime=$mime " +
+                    "sr=${internal.info.audioSampleRate} " +
+                    "kanal=${internal.info.audioChannels} csd0=$csdState",
+            )
             format.setInteger(
                 MediaFormat.KEY_PCM_ENCODING,
                 android.media.AudioFormat.ENCODING_PCM_16BIT,
@@ -1014,12 +1200,26 @@ object VideoEngine {
                 decoder.configure(format, null, null, 0)
                 decoder.start()
             } catch (e: Exception) {
-                fail(VideoErrorKind.AUDIO_GAGAL)
+                fail(
+                    VideoErrorKind.AUDIO_GAGAL,
+                    reason = "transcode_decoder_configure:" +
+                        e.javaClass.simpleName,
+                )
             }
 
             val startUs = trim.startMs * 1000
             val endUs = trim.endMs * 1000
             extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            // Koreksi offset pts yang sama dengan remux: tanpa ini
+            // transcode juga langsung EOS dan PCM kosong.
+            val ptsShiftUs = audioPtsShiftUs(extractor.sampleTime, startUs, endUs)
+            if (ptsShiftUs != 0L) {
+                DebugLog.log(
+                    context, "video",
+                    "audio tahap=transcode_decode pts_offset " +
+                        "shiftUs=$ptsShiftUs samplePertamaUs=${extractor.sampleTime}",
+                )
+            }
             var sampleRate = internal.info.audioSampleRate
             var channels = internal.info.audioChannels.coerceAtLeast(1)
             var pcmEncoding = android.media.AudioFormat.ENCODING_PCM_16BIT
@@ -1033,14 +1233,19 @@ object VideoEngine {
             while (!outputDone) {
                 if (isCancelled()) throw CancelledSignal()
                 if (System.currentTimeMillis() - lastActivityMs > 15_000) {
-                    fail(VideoErrorKind.AUDIO_GAGAL)
+                    fail(
+                        VideoErrorKind.AUDIO_GAGAL,
+                        reason = "transcode_decode_stall",
+                    )
                 }
                 if (!inputDone) {
                     val inputIndex = decoder.dequeueInputBuffer(10_000)
                     if (inputIndex >= 0) {
                         lastActivityMs = System.currentTimeMillis()
                         val buffer = decoder.getInputBuffer(inputIndex)
-                        val ptsUs = extractor.sampleTime
+                        val rawPtsUs = extractor.sampleTime
+                        val ptsUs = if (rawPtsUs < 0) rawPtsUs
+                            else rawPtsUs - ptsShiftUs
                         if (buffer == null || ptsUs < 0 || ptsUs >= endUs) {
                             decoder.queueInputBuffer(
                                 inputIndex, 0, 0, 0,
@@ -1116,7 +1321,11 @@ object VideoEngine {
                 }
             }
             if (totalFrames == 0L || sampleRate <= 0) {
-                fail(VideoErrorKind.AUDIO_GAGAL)
+                fail(
+                    VideoErrorKind.AUDIO_GAGAL,
+                    reason = "transcode_no_pcm sr=$sampleRate " +
+                        "shiftUs=$ptsShiftUs",
+                )
             }
             val samples = ShortArray(totalFrames.toInt())
             var offset = 0
@@ -1165,7 +1374,7 @@ object VideoEngine {
         sampleRate: Int,
         tmpFile: File,
         isCancelled: () -> Boolean,
-    ) {
+    ): Int {
         var codec: MediaCodec? = null
         var muxer: MediaMuxer? = null
         var muxerStarted = false
@@ -1199,7 +1408,10 @@ object VideoEngine {
             while (!outputDone) {
                 if (isCancelled()) throw CancelledSignal()
                 if (System.currentTimeMillis() - lastActivityMs > 15_000) {
-                    fail(VideoErrorKind.AUDIO_GAGAL)
+                    fail(
+                        VideoErrorKind.AUDIO_GAGAL,
+                        reason = "transcode_encode_stall tertulis=$written",
+                    )
                 }
                 if (!inputDone) {
                     val inputIndex = encoder.dequeueInputBuffer(10_000)
@@ -1258,9 +1470,16 @@ object VideoEngine {
                     }
                 }
             }
-            if (written == 0 || !muxerStarted) fail(VideoErrorKind.AUDIO_GAGAL)
+            if (written == 0 || !muxerStarted) {
+                fail(
+                    VideoErrorKind.AUDIO_GAGAL,
+                    reason = "transcode_encode_no_samples tertulis=$written " +
+                        "muxerStarted=$muxerStarted",
+                )
+            }
             muxer.stop()
             muxerStarted = false
+            return written
         } finally {
             if (muxerStarted) {
                 try {
@@ -1277,6 +1496,13 @@ object VideoEngine {
     }
 
     // ------------------------------------------------------------ helper
+
+    private fun hasCsd(format: MediaFormat, key: String): Boolean = try {
+        val buffer = format.getByteBuffer(key)
+        buffer != null && buffer.remaining() > 0
+    } catch (ignored: Exception) {
+        false
+    }
 
     private fun copyCsd(from: MediaFormat, to: MediaFormat) {
         for (key in listOf("csd-0", "csd-1", "csd-2")) {
