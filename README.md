@@ -6,7 +6,8 @@ Editor stiker WhatsApp tanpa iklan: buat paket stiker sendiri, edit di canvas
 ## Fitur
 
 - Kelola banyak paket (nama + penulis), 3-30 stiker per paket sesuai aturan WhatsApp.
-- Import gambar/GIF/WebP animasi lewat Photo Picker atau Pilih file, tanpa izin storage.
+- Import gambar/GIF/WebP animasi dan video lewat Photo Picker atau Pilih file,
+  tanpa izin storage.
 - Stiker animasi dari GIF/WebP: pratinjau bergerak, trim, kecepatan 0.5-2x,
   hapus background + teks di semua frame (tanpa garis luar supaya tidak
   lag; garis luar ada di editor statis), export animated WebP
@@ -17,7 +18,11 @@ Editor stiker WhatsApp tanpa iklan: buat paket stiker sendiri, edit di canvas
 - Export otomatis tepat 512x512 WebP <=100KB; tray icon 96x96 PNG <=50KB.
 - Tambah ke WhatsApp dan WhatsApp Business; status paket terbaca dari
   whitelist resmi WhatsApp.
-- Suara per stiker opsional (.opus/.m4a, maks 1MB/10 detik; import atau rekam).
+- Stiker dari video: potong maks 10 detik, 10/12/15 fps, suara asli video
+  ikut dari rentang yang sama (saklar bisa dimatikan), lalu editor animasi.
+- Suara per stiker opsional (.opus/.m4a, maks 1MB/10 detik; dari video,
+  import, atau rekam). Badge suara di thumbnail, validasi suara sebelum
+  tambah ke WhatsApp, duplikat stiker menyalin suaranya.
   Dokumen resmi WhatsApp menyebut suara paket butuh WhatsApp 2.26.48.10 ke
   atas dan versi lama mengabaikan suaranya (paket tetap masuk) - tapi stiker
   suara native terbukti bunyi di WA 2.26.46.82, jadi tes langsung di HP kamu.
@@ -25,8 +30,7 @@ Editor stiker WhatsApp tanpa iklan: buat paket stiker sendiri, edit di canvas
 
 ## Catatan
 
-Stiker animasi dari video belum ada. Detail spesifikasi resmi yang dipakai
-ada di docs/PRD.md.
+Detail spesifikasi resmi yang dipakai ada di docs/PRD.md.
 
 ## v1.0.1
 
@@ -45,3 +49,10 @@ encode animated WebP <=500KB dengan loop kualitas + frame-skip.
 Redesign Gelap Premium (varian B) semua layar: beranda, detail paket,
 editor statis, editor animasi, dialog. Garis luar editor animasi dihapus
 total (bikin lag) dan preview animasi dirender di background thread.
+
+## v1.3.0
+
+Import video jadi stiker animasi + suara asli video (ala stiker suara
+bawaan WhatsApp): layar persiapan video dengan pratinjau bunyi, trim maks
+10 detik, fps 10/12/15, saklar suara, ekstraksi frame+audio rentang sama,
+simpan atomik, badge/validasi/duplikat suara.
