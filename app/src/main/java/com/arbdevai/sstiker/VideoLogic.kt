@@ -432,12 +432,14 @@ fun pcmSegmentOverlap(
     if (chunkEndUs <= startUs || chunkStartUs >= endUs) {
         return PcmSegment(chunkFrames, 0, 0)
     }
-    val skipUs = (startUs - chunkStartUs).coerceAtLeast(0)
-    val skipFrames = (skipUs * sampleRate / 1_000_000).toInt()
-        .coerceAtMost(chunkFrames)
+    // Posisi frame dibulatkan ke terdekat: truncasi membuat chunk utuh
+    // 2048 frame terhitung 2047 karena durasi frame dalam us terpotong.
+    fun frameAt(us: Long): Int =
+        ((us - chunkStartUs).toDouble() * sampleRate / 1_000_000)
+            .roundToInt().coerceIn(0, chunkFrames)
+    val skipFrames = frameAt(maxOf(chunkStartUs, startUs))
     val takeEndUs = minOf(chunkEndUs, endUs)
-    val takeFrames = ((takeEndUs - maxOf(chunkStartUs, startUs)) *
-        sampleRate / 1_000_000).toInt()
+    val takeFrames = (frameAt(takeEndUs) - skipFrames)
         .coerceIn(0, chunkFrames - skipFrames)
     val segmentStartUs = maxOf(chunkStartUs, startUs) - startUs
     val padUs = (segmentStartUs - assembledUntilUs).coerceAtLeast(0)

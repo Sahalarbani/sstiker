@@ -494,8 +494,8 @@ class VideoLogicTest {
             chunkStartUs = -21_814, chunkFrames = 2048, sampleRate = 44_100,
             startUs = 0, endUs = 8_066_000, assembledUntilUs = 0,
         )
-        assertEquals(961, sebelum.skipFrames)
-        assertEquals(1085, sebelum.takeFrames)
+        assertEquals(962, sebelum.skipFrames)
+        assertEquals(1086, sebelum.takeFrames)
         assertEquals(0L, sebelum.padUs)
         // Chunk mulai terlambat 3 detik: hening diisi supaya sinkron.
         val terlambat = pcmSegmentOverlap(
