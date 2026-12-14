@@ -56,3 +56,10 @@ Import video jadi stiker animasi + suara asli video (ala stiker suara
 bawaan WhatsApp): layar persiapan video dengan pratinjau bunyi, trim maks
 10 detik, fps 10/12/15, saklar suara, ekstraksi frame+audio rentang sama,
 simpan atomik, badge/validasi/duplikat suara.
+
+## v1.3.1
+
+Perbaikan audio video: semua kegagalan remux (termasuk AAC mono 22050Hz
+yang sound-nya kosong di v1.3.0) sekarang jatuh ke transcode AAC, csd-0
+AAC disintesis bila hilang, offset pts audio dikoreksi, dan log debug
+audio mencatat tahap + sebab spesifik.
