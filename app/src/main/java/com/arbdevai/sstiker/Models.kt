@@ -97,6 +97,38 @@ fun validatePackContents(pack: StickerPack, fileSizes: List<Long>): String? {
     return null
 }
 
+/** Keadaan file suara aktual di disk, dibaca pemanggil sebelum validasi. */
+data class SoundFileCheck(
+    val exists: Boolean,
+    val sizeBytes: Long,
+    val durationMs: Long,
+)
+
+/**
+ * Validasi suara semua stiker sebelum tambah ke WhatsApp (celah audit
+ * v1.3.0: sebelumnya file suara hilang/rusak baru ketahuan di WhatsApp).
+ * [checks] sejajar urutan stiker; null = stiker tidak tercatat bersuara.
+ * Pesan menyebut nomor stikernya supaya user tahu yang mana diperbaiki
+ * lewat menu Suara. Null = lolos.
+ */
+fun validatePackSounds(pack: StickerPack, checks: List<SoundFileCheck?>): String? {
+    for ((i, st) in pack.stickers.withIndex()) {
+        val soundName = st.soundFileName ?: continue
+        val check = checks.getOrElse(i) { null }
+        if (check == null || !check.exists || check.sizeBytes <= 0) {
+            return "Stiker ${i + 1}: file suaranya hilang. " +
+                "Buka menu Suara stiker itu untuk pasang ulang atau hapus suaranya."
+        }
+        val ext = soundName.substringAfterLast('.', "").lowercase()
+        val error = validateSound(ext, check.sizeBytes, check.durationMs)
+        if (error != null) {
+            return "Stiker ${i + 1}: suara tidak valid. $error " +
+                "Perbaiki lewat menu Suara stiker itu."
+        }
+    }
+    return null
+}
+
 /** Urutan kualitas WebP yang dicoba sampai ukuran <= batas. Murni, di-unit-test. */
 fun webpQualitySteps(): List<Int> = listOf(90, 80, 70, 60, 50, 40, 32, 25, 18, 12, 8, 5, 2, 0)
 
