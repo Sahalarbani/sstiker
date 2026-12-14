@@ -271,3 +271,10 @@
   (probe/remux/transcode/validasi) dengan plan/mime/sr/kanal/sebab
   spesifik/tertulis/fallback, tanpa nama file. Unit test keputusan
   fallback, offset pts, csd-0.
+  CI pertama 49254659386 merah di cek versi (APP_VERSION workflow masih
+  1.3.0), diperbaiki commit 5633bef; CI 49255216402 hijau, rilis
+  https://github.com/Sahalarbani/sstiker/releases/tag/v1.3.1 APK
+  Sstiker-v1.3.1.apk 1.414.398 byte signature sama. Belum terbukti di HP:
+  video yang sama sekarang suaranya terpasang + badge, tambah ke WA,
+  kirim + ketuk bunyi. Bila masih gagal, log debug sekarang menyebut
+  tahap + sebab spesifiknya.
