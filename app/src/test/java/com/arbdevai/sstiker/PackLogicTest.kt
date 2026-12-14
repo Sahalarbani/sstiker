@@ -67,6 +67,57 @@ class PackLogicTest {
     }
 
     @Test
+    fun validasiSuaraPaketSebelumWa() {
+        fun packWith(vararg sounds: String?): StickerPack {
+            val pack = StickerPack(id = "p1", name = "Paket", publisher = "Penulis")
+            sounds.forEachIndexed { i, sound ->
+                pack.stickers.add(
+                    StickerItem(
+                        id = "s$i", fileName = "s$i.webp", sizeBytes = 10_000,
+                        soundFileName = sound,
+                    )
+                )
+            }
+            return pack
+        }
+        val ok = SoundFileCheck(exists = true, sizeBytes = 50_000, durationMs = 3_000)
+        // tanpa suara sama sekali: lolos
+        assertNull(validatePackSounds(packWith(null, null), listOf(null, null)))
+        // suara valid: lolos
+        assertNull(validatePackSounds(packWith("sound_s0.m4a", null), listOf(ok, null)))
+        // file hilang: pesan menyebut nomor stiker
+        val missing = validatePackSounds(
+            packWith(null, "sound_s1.opus"),
+            listOf(null, SoundFileCheck(exists = false, sizeBytes = 0, durationMs = 0)),
+        )
+        assertNotNull(missing)
+        assertTrue(missing!!.contains("Stiker 2"))
+        // checks tidak diberikan untuk stiker bersuara: dianggap hilang
+        assertNotNull(validatePackSounds(packWith("sound_s0.m4a"), emptyList()))
+        // ukuran lewat batas: pesan menyebut stiker + sebab
+        val tooBig = validatePackSounds(
+            packWith("sound_s0.m4a"),
+            listOf(SoundFileCheck(true, 1024 * 1024 + 1, 3_000)),
+        )
+        assertTrue(tooBig!!.contains("Stiker 1"))
+        // durasi lewat batas / tidak terbaca
+        assertNotNull(
+            validatePackSounds(
+                packWith("sound_s0.opus"),
+                listOf(SoundFileCheck(true, 50_000, 10_001)),
+            )
+        )
+        assertNotNull(
+            validatePackSounds(
+                packWith("sound_s0.opus"),
+                listOf(SoundFileCheck(true, 50_000, 0)),
+            )
+        )
+        // ekstensi bukan opus/m4a
+        assertNotNull(validatePackSounds(packWith("sound_s0.mp3"), listOf(ok)))
+    }
+
+    @Test
     fun tagEmojiMaksTiga() {
         assertEquals(3, parseEmojiTags("a b c d").size)
         assertEquals(0, parseEmojiTags("  ").size)
