@@ -278,3 +278,22 @@
   video yang sama sekarang suaranya terpasang + badge, tambah ke WA,
   kirim + ketuk bunyi. Bila masih gagal, log debug sekarang menyebut
   tahap + sebab spesifiknya.
+- 2026-12-15 BUG audio video v1.3.1 putaran kedua (log HP user video
+  yang sama): csd-0 ADA (dugaan csd hilang gugur), fallback transcode
+  jalan, tetapi remux terlihat=0 dan transcode PCM kosong, shiftUs=0.
+  Terbukti dari code+log: extractor.sampleTime langsung -1 sesudah
+  seekTo(0, SEEK_TO_PREVIOUS_SYNC) di kedua jalur (seen hanya naik
+  sesudah cek rawPts>=0 dan pts<end; shift 0 meniadakan pts>end),
+  padahal sample ada (pratinjau berbunyi, probe membaca track).
+  Perbaikan v1.3.2 (versionCode 9, APP_VERSION workflow ikut naik):
+  strategi seek audio baru di remux+transcode — start 0 TANPA seek,
+  start > 0 seek dan bila nol sample ulangi extractor segar scan dari
+  awal membuang pts < start (SCAN_ULANG); log posisi membuktikan
+  strategi/trackCount/audioTrack/sampleTrackIndex/firstPtsUs mentah/
+  terlihat/tertulis/terumpan; error akhir sesudah scan ulang menyebut
+  bukti itu. Unit test keputusan strategi seek/retry.
+  Commit d3ec81f Release v1.3.2, CI 49349186512 hijau, rilis
+  https://github.com/Sahalarbani/sstiker/releases/tag/v1.3.2 APK
+  Sstiker-v1.3.2.apk 1.414.394 byte signature sama. Belum terbukti di
+  HP: video yang sama suara terpasang + badge speaker, paket min 3,
+  tambah ke WA, kirim + ketuk bunyi.
