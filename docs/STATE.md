@@ -348,7 +348,18 @@
   HE-AAC/PS/LC, segmen PCM, batas salin. CI membuat MP4 sintetis
   ffmpeg pts negatif + elst bila ffmpeg ada di runner (file user
   tidak pernah di-commit).
-  CI/rilis/ukuran APK: dicatat di entri final sesudah CI hijau.
+  CI: 49354573530 merah (referensi sumber lokal salah tempat),
+  49357904573 merah (ekspektasi segmen PCM 2048 vs 2047 truncasi,
+  diperbaiki pembulatan posisi frame), 49358674990 HIJAU commit
+  138c928 (54 unit test + assembleRelease signed + verifikasi WebP
+  animasi + publish), rilis
+  https://github.com/Sahalarbani/sstiker/releases/tag/v1.3.3 APK
+  Sstiker-v1.3.3.apk 1.430.773 byte, sertifikat sama persis dengan
+  v1.3.2 (fingerprint SHA-256 diverifikasi dari APK rilis).
+  Fixture ffmpeg di CI dilewati karena runner tidak punya ffmpeg
+  (log CI membuktikan); fixture yang sama diverifikasi lokal di VM
+  (pts pertama -0,184218 dtk, elst ada) dan unit test sequence packet
+  nyata tetap jalan di CI.
   Belum terbukti di HP: update in-app ke v1.3.3, video kucing yang
   sama suara terpasang + badge speaker, paket min 3 stiker, tambah
   ke WA, kirim + ketuk bunyi, sinkron suara-gambar.
