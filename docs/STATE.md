@@ -167,3 +167,32 @@
   Belum terbukti di HP: tampilan redesign semua layar, lag editor
   animasi sembuh atau tidak, update in-app ke v1.2.0, tambah paket
   animasi/statis ke WA, suara paket. Itu tes user.
+- 2026-12-14 VIDEO Bagian 1 (mesin, menuju v1.3.0; user setujui stiker
+  audio ala WA bawaan = pilih video, gambar gerak + suara asli video):
+  SELESAI tanpa rilis publik (versi tetap 1.2.0/versionCode 6, rilis
+  terakhir tetap v1.2.0; workflow publish hanya commit "Release v").
+  Commit 0c32d79 (VideoLogic.kt) + e6a8be3 (VideoEngine.kt) + a640947
+  (VideoLogicTest.kt), CI run 49217126163 HIJAU (unit test + assemble
+  release signed). Push git-data trees ditolak policy 403
+  (destination_unavailable) di sesi ini, jadi 3 file naik via Contents
+  API PAT (3 commit, 3 CI semua hijau).
+  Isi mesin: VideoEngine.probe (durasi/resolusi/rotasi/track audio/
+  codec+sr+kanal, error jujur Indonesia, log DebugLog tanpa nama file),
+  extractFrames (MediaExtractor+MediaCodec hardware, output YUV420
+  flexible di-sampling bilinear langsung ke maks 512 tanpa bitmap
+  full-res, pre-scan pts untuk VFR, frame hilang duplikat terakhir,
+  rotasi metadata, AnimSource format "video", cap 100 frame + 48jt px
+  mengikuti AnimEngine: 15fpsx10dtk=150 -> 100 frame durasi digabung
+  total tetap; terburuk 100x512x512=26,2jt px ~100MB ARGB, 16:9
+  512x288 ~59MB), extractAudio (AAC remux .m4a, Opus remux .opus OGG
+  API>=29/di bawahnya transcode, codec lain/bitrate raksasa transcode
+  AAC mono 64kbps 44,1kHz, remux gagal fallback transcode, hasil
+  wajib lolos validateSound <=1MB/<=10dtk, tanpa track audio =
+  NoAudio bukan error). Progres + batal di kedua ekstrak, resource
+  dilepas finally, stall guard 15dtk. Logika murni VideoLogic.kt
+  ter-unit-test (sampling fps, cap+gabung durasi, clamp trim,
+  keputusan remux/transcode, batas frame/piksel, rotasi, VFR).
+  Belum terbukti di HP: decode video asli Helio G35 (H.264/HEVC/VP9/
+  AV1), rotasi portrait, sinkron audio-frame, remux Opus OGG, suara
+  hasil di WA, performa/RAM. Bagian 2: picker video + UI trim/fps +
+  sambung editor animasi + simpan suara, baru rilis v1.3.0.
