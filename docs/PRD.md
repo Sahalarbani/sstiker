@@ -74,8 +74,8 @@ jujur soal ini. Jangan sarankan update WA (user melarang).
 
 ## Di luar v1 (roadmap, jangan setengah jadi)
 
-Stiker animasi dari video, hapus background AI/ML Kit, kamera,
-akun/cloud, trim audio dari file panjang.
+Hapus background AI/ML Kit, kamera, akun/cloud, trim audio dari file
+panjang.
 
 4. v1.1.0 animasi: decoder GIF89a + parser/mux animated WebP murni Kotlin
    (tanpa NDK; ANMF dari ALPH+VP8/VP8L per frame, terverifikasi libwebp),
@@ -90,3 +90,17 @@ akun/cloud, trim audio dari file panjang.
    Garis luar editor animasi dihapus total (bikin lag; tetap ada di
    editor statis) dan preview animasi dirender di background thread
    (frame lama tetap tampil, tanpa cache bitmap besar).
+
+6. v1.3.0 stiker dari video + suara asli (SELESAI 2026-12-14, per bagian):
+   Bagian 1 mesin (probe, ekstrak frame MediaCodec maks 100 frame/512px,
+   ekstrak audio remux AAC/Opus atau transcode AAC mono, rentang trim sama
+   untuk frame+audio, progres+batal). Bagian 2 UI: tombol Video (Photo
+   Picker VideoOnly) + Pilih file gambar/video, dialog paket animasi baru
+   untuk paket statis berisi, layar persiapan (pratinjau VideoView dengan
+   bunyi asli di rentang potongan, rotasi manual, slider mulai/durasi maks
+   10 detik, fps 10/12/15, saklar suara asli, perkiraan frame), editor
+   animasi dengan pratinjau audio mulai bersamaan dari awal rentang +
+   trim/kecepatan dikunci untuk hasil video, simpan atomik webp+suara
+   (tmp, validasi, backup, rename, rollback), badge suara thumbnail,
+   validasi file suara aktual sebelum tambah ke WhatsApp, duplikat stiker
+   menyalin suara. Rilis v1.3.0 versionCode 7.
