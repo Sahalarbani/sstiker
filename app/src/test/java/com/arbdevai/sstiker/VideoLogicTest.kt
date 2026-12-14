@@ -152,19 +152,30 @@ class VideoLogicTest {
     }
 
     @Test
-    fun sampleAudioRentangTrim() {
+    fun sampleSebagianMasukTrimTetapDiambil() {
         val startUs = 2_000_000L
         val endUs = 12_000_000L
-        val frameUs = 23_000L
-        // sebelum start dibuang
-        assertFalse(audioSampleIncluded(1_990_000, startUs, endUs, frameUs))
-        // tepat di start masuk
-        assertTrue(audioSampleIncluded(2_000_000, startUs, endUs, frameUs))
-        // frame terakhir yang selesai tepat di end masuk
-        assertTrue(audioSampleIncluded(endUs - frameUs, startUs, endUs, frameUs))
-        // frame yang melewati end dibuang (durasi file tidak > 10 detik)
-        assertFalse(audioSampleIncluded(endUs - 1_000, startUs, endUs, frameUs))
-        assertFalse(audioSampleIncluded(endUs, startUs, endUs, frameUs))
+        val frameUs = 46_440L
+        // selesai tepat sebelum start: tidak masuk
+        assertFalse(
+            audioSampleOverlapsTrim(startUs - frameUs, frameUs, startUs, endUs),
+        )
+        // sebagian masuk di batas awal (pts negatif relatif trim): masuk
+        assertTrue(
+            audioSampleOverlapsTrim(startUs - 21_814, frameUs, startUs, endUs),
+        )
+        assertTrue(audioSampleOverlapsTrim(startUs, frameUs, startUs, endUs))
+        // sebagian masuk di batas akhir: masuk (rantai transcode yang
+        // memotong tepat bila hasil remux melewati batas WA)
+        assertTrue(
+            audioSampleOverlapsTrim(endUs - 1_000, frameUs, startUs, endUs),
+        )
+        assertFalse(audioSampleOverlapsTrim(endUs, frameUs, startUs, endUs))
+        // timestamp keluaran tidak pernah negatif
+        assertEquals(0L, audioOutputPtsUs(-21_814, 0))
+        assertEquals(24_626L, audioOutputPtsUs(24_626, 0))
+        assertEquals(0L, audioOutputPtsUs(1_975_106, 2_000_000))
+        assertEquals(21_546L, audioOutputPtsUs(2_021_546, 2_000_000))
     }
 
     @Test
@@ -204,129 +215,313 @@ class VideoLogicTest {
         )
     }
 
+    /**
+     * Sequence packet NYATA file user (ffprobe 2026-12-15): pts pertama
+     * -161134us, langkah 46440us (1024/22050 core HE-AAC), 177 packet
+     * sampai 8012306us, edit list segment 8057ms media_time 161ms.
+     * Fixture sintetis ini meniru struktur itu tanpa file user.
+     */
+    private fun packetNyataUser(): List<Long> =
+        List(177) { -161_134L + it * 46_440L }
+
     @Test
-    fun fallbackRemuxGagalKeTranscode() {
-        // Bug v1.3.0: remux AAC gagal berbentuk Fail tidak pernah
-        // fallback. Sekarang Fail DAN Exception sama-sama fallback.
-        assertTrue(
-            shouldFallbackToTranscode(
-                AudioPlan.REMUX_M4A, AudioFailureKind.REMUX_FAIL,
-            ),
-        )
-        assertTrue(
-            shouldFallbackToTranscode(
-                AudioPlan.REMUX_M4A, AudioFailureKind.REMUX_EXCEPTION,
-            ),
-        )
-        assertTrue(
-            shouldFallbackToTranscode(
-                AudioPlan.REMUX_OPUS, AudioFailureKind.REMUX_FAIL,
-            ),
-        )
-        // Batal tidak fallback ke jalur apa pun
-        assertFalse(
-            shouldFallbackToTranscode(
-                AudioPlan.REMUX_M4A, AudioFailureKind.CANCELLED,
-            ),
-        )
-        // Transcode gagal = error akhir, tidak ada cadangan lagi
-        assertFalse(
-            shouldFallbackToTranscode(
-                AudioPlan.TRANSCODE_AAC, AudioFailureKind.TRANSCODE_FAIL,
-            ),
-        )
-        assertFalse(
-            shouldFallbackToTranscode(
-                AudioPlan.TANPA_SUARA, AudioFailureKind.REMUX_FAIL,
-            ),
-        )
-        // Urutan percobaan: remux lalu transcode; transcode sendirian
+    fun ptsNegatifPrimingDinormalisasiTanpaGeseran() {
+        val raw = packetNyataUser()
+        // Span audio tumpang tindih timeline video: geseran 0, sinkron
+        // gambar terjaga; pts negatif bukan EOS dan bukan offset.
         assertEquals(
-            listOf(AudioPlan.REMUX_M4A, AudioPlan.TRANSCODE_AAC),
-            audioAttemptPlans(AudioPlan.REMUX_M4A),
+            0L,
+            audioTimelineShiftUs(raw.first(), 8_218_000, 8_066_000),
         )
+        val scan = analyzeAudioPts(raw, 0, 46_440, 0, 8_066_000)
+        assertEquals(177, scan.totalScanned)
+        // 3 packet priming sebelum 0 dibuang, packet -21814us sebagian
+        // masuk tetap diambil sebagai sample pertama.
+        assertEquals(174, scan.includedCount)
+        assertEquals(3, scan.firstIncludedIndex)
+        assertEquals(176, scan.lastIncludedIndex)
+        assertEquals(-21_814L, scan.firstIncludedPtsUs)
+        assertEquals(8_012_306L, scan.lastIncludedPtsUs)
+        assertTrue(scan.monotonic)
+        assertEquals(0L, scan.lateGapUs)
+        assertEquals(8_058_746L, scan.predictedDurationUs)
+        // Keluaran remux mulai 0 lalu naik tegas.
+        assertEquals(0L, audioOutputPtsUs(scan.firstIncludedPtsUs ?: -1, 0))
         assertEquals(
-            listOf(AudioPlan.REMUX_OPUS, AudioPlan.TRANSCODE_AAC),
-            audioAttemptPlans(AudioPlan.REMUX_OPUS),
+            listOf(
+                AudioAttempt.REMUX,
+                AudioAttempt.TRANSCODE,
+                AudioAttempt.TRANSCODE_SINTESIS,
+            ),
+            audioAttemptChain(AudioPlan.REMUX_M4A, scan),
         )
+        assertNull(audioChainSkipReason(AudioPlan.REMUX_M4A, scan))
+    }
+
+    @Test
+    fun trimDiTengahDenganPtsNegatif() {
+        val raw = packetNyataUser()
+        val scan = analyzeAudioPts(raw, 0, 46_440, 2_000_000, 5_000_000)
+        assertEquals(66, scan.includedCount)
+        assertEquals(46, scan.firstIncludedIndex)
+        assertEquals(1_975_106L, scan.firstIncludedPtsUs)
+        assertEquals(4_993_706L, scan.lastIncludedPtsUs)
+        assertTrue(scan.monotonic)
+        assertEquals(0L, scan.lateGapUs)
+        // Sample pertama sebagian masuk: keluaran di-clamp ke 0.
         assertEquals(
-            listOf(AudioPlan.TRANSCODE_AAC),
-            audioAttemptPlans(AudioPlan.TRANSCODE_AAC),
+            0L,
+            audioOutputPtsUs(scan.firstIncludedPtsUs ?: -1, 2_000_000),
         )
     }
 
     @Test
-    fun strategiSeekAudioTanpaSeekDiAwal() {
-        // Log HP user 2026-12-15: seekTo(0, PREVIOUS_SYNC) membuat
-        // sampleTime langsung -1, terlihat=0 di remux dan transcode.
+    fun offsetPtsBesarDinormalisasiKeNol() {
+        // Offset container +3600 detik: seluruh span di luar timeline
+        // video, geseran = pts pertama, trim tengah tetap tepat.
+        val rawPositif = List(177) { 3_600_000_000L + it * 46_440L }
+        val shiftPositif = audioTimelineShiftUs(
+            rawPositif.first(), 8_218_000, 8_066_000,
+        )
+        assertEquals(3_600_000_000L, shiftPositif)
+        val scanPositif = analyzeAudioPts(
+            rawPositif, shiftPositif, 46_440, 2_000_000, 5_000_000,
+        )
+        assertEquals(65, scanPositif.includedCount)
+        assertEquals(1_996_920L, scanPositif.firstIncludedPtsUs)
+        assertTrue(scanPositif.monotonic)
+
+        // Offset container -3600 detik: span seluruhnya sebelum video.
+        val rawNegatif = List(177) { -3_600_000_000L + it * 46_440L }
+        val shiftNegatif = audioTimelineShiftUs(
+            rawNegatif.first(), 8_218_000, 8_066_000,
+        )
+        assertEquals(-3_600_000_000L, shiftNegatif)
+        val scanNegatif = analyzeAudioPts(
+            rawNegatif, shiftNegatif, 46_440, 0, 8_066_000,
+        )
+        assertEquals(174, scanNegatif.includedCount)
+        assertEquals(0L, scanNegatif.firstIncludedPtsUs)
+
+        // Audio mulai sebelum video (pre-roll 3 detik, span tumpang
+        // tindih): bukan offset, trim 0 mengambil posisi yang sinkron.
         assertEquals(
-            AudioSeekStrategy.TANPA_SEEK, initialAudioSeekStrategy(0),
+            0L,
+            audioTimelineShiftUs(-3_000_000, 11_000_000, 8_000_000),
         )
+        // Tidak ada sample: tidak digeser.
+        assertEquals(0L, audioTimelineShiftUs(null, 8_000_000, 8_000_000))
+        // Durasi audio tidak diketahui + pts jauh negatif: offset.
         assertEquals(
-            AudioSeekStrategy.TANPA_SEEK, initialAudioSeekStrategy(-5),
+            -3_600_000_000L,
+            audioTimelineShiftUs(-3_600_000_000L, 0, 8_066_000),
         )
-        assertEquals(AudioSeekStrategy.SEEK, initialAudioSeekStrategy(1))
-        assertEquals(AudioSeekStrategy.SEEK, initialAudioSeekStrategy(2_000))
-        // Sesudah seek nol sample -> scan ulang extractor segar
-        assertTrue(
-            shouldRetryAudioScan(AudioSeekStrategy.SEEK, -1, 0),
-        )
-        assertTrue(
-            shouldRetryAudioScan(AudioSeekStrategy.SEEK, 8_066_000, 0),
-        )
-        // Seek yang menemukan sample tidak diulang
-        assertFalse(
-            shouldRetryAudioScan(AudioSeekStrategy.SEEK, 1_900_000, 12),
-        )
-        // Sudah scan dari awal: mengulang tidak mengubah apa pun
-        assertFalse(
-            shouldRetryAudioScan(AudioSeekStrategy.TANPA_SEEK, -1, 0),
-        )
-        assertFalse(
-            shouldRetryAudioScan(AudioSeekStrategy.SCAN_ULANG, -1, 0),
-        )
-        assertEquals(
-            "tanpa_seek",
-            audioSeekStrategyLogName(AudioSeekStrategy.TANPA_SEEK),
-        )
-        assertEquals("seek", audioSeekStrategyLogName(AudioSeekStrategy.SEEK))
-        assertEquals(
-            "scan_ulang",
-            audioSeekStrategyLogName(AudioSeekStrategy.SCAN_ULANG),
-        )
+        // Basis remux: sample pertama selalu pts 0 (tanpa edit list).
+        assertEquals(0L, audioRemuxBaseUs(-21_814, 0))
+        assertEquals(46_440L, audioRemuxBaseUs(46_440, 0))
+        assertEquals(2_000_000L, audioRemuxBaseUs(1_975_106, 2_000_000))
     }
 
     @Test
-    fun offsetPtsAudioDanCsdAac22050Mono() {
-        // pts normal: sample pertama di start / sebelum start / audio
-        // mulai terlambat di dalam rentang -> tidak digeser
-        assertEquals(0L, audioPtsShiftUs(0, 0, 8_066_000))
-        assertEquals(0L, audioPtsShiftUs(1_900_000, 2_000_000, 10_066_000))
-        assertEquals(0L, audioPtsShiftUs(3_000_000, 0, 8_066_000))
-        // offset container: pts pertama jauh sesudah end -> digeser ke start
+    fun ptsNormalDanAudioMulaiTerlambat() {
+        // Normal mulai 0.
+        val normal = List(100) { it * 23_220L }
+        assertEquals(0L, audioTimelineShiftUs(0, 2_322_000, 8_000_000))
+        val scanNormal = analyzeAudioPts(normal, 0, 23_220, 0, 8_000_000)
+        assertEquals(100, scanNormal.includedCount)
+        assertEquals(0L, scanNormal.lateGapUs)
+
+        // Audio mulai terlambat 3 detik di dalam rentang: jeda awal
+        // dipertahankan lewat transcode (remux akan bikin edit list).
+        val terlambat = List(100) { 3_000_000L + it * 46_440L }
         assertEquals(
-            3_600_000_000L,
-            audioPtsShiftUs(3_600_000_000L, 0, 8_066_000),
+            0L,
+            audioTimelineShiftUs(3_000_000, 4_644_000, 8_066_000),
+        )
+        val scanTerlambat = analyzeAudioPts(
+            terlambat, 0, 46_440, 0, 8_066_000,
+        )
+        assertEquals(100, scanTerlambat.includedCount)
+        assertEquals(3_000_000L, scanTerlambat.lateGapUs)
+        assertEquals(
+            listOf(AudioAttempt.TRANSCODE, AudioAttempt.TRANSCODE_SINTESIS),
+            audioAttemptChain(AudioPlan.REMUX_M4A, scanTerlambat),
+        )
+        assertTrue(
+            audioChainSkipReason(AudioPlan.REMUX_M4A, scanTerlambat)
+                ?.startsWith("audio_mulai_terlambat") == true,
+        )
+
+        // Audio baru mulai sesudah trim tetapi masih di dalam video:
+        // nol sample masuk trim (error spesifik di awal), bukan digeser.
+        val sesudahTrim = List(100) { 20_000_000L + it * 46_440L }
+        assertEquals(
+            0L,
+            audioTimelineShiftUs(20_000_000, 4_644_000, 60_000_000),
+        )
+        val scanKosong = analyzeAudioPts(
+            sesudahTrim, 0, 46_440, 0, 10_000_000,
+        )
+        assertEquals(0, scanKosong.includedCount)
+        assertEquals(-1, scanKosong.firstIncludedIndex)
+        assertNull(scanKosong.firstIncludedPtsUs)
+    }
+
+    @Test
+    fun ptsTidakMonotonLangsungSintesis() {
+        // Pts melompat mundur di tengah rentang: muxer/decoder normal
+        // tidak bisa dipercaya, rantai langsung ke timestamp sintesis
+        // dari urutan sample.
+        val raw = listOf(
+            0L, 46_440L, 92_880L, 46_440L, 139_320L, 185_760L,
+        )
+        val scan = analyzeAudioPts(raw, 0, 46_440, 0, 8_000_000)
+        assertEquals(6, scan.includedCount)
+        assertFalse(scan.monotonic)
+        assertEquals(
+            listOf(AudioAttempt.TRANSCODE_SINTESIS),
+            audioAttemptChain(AudioPlan.REMUX_M4A, scan),
         )
         assertEquals(
-            3_600_000_000L - 2_000_000L,
-            audioPtsShiftUs(3_600_000_000L, 2_000_000, 10_066_000),
+            "pts_tidak_monoton",
+            audioChainSkipReason(AudioPlan.REMUX_M4A, scan),
         )
-        // tidak ada sample -> tidak digeser
-        assertEquals(0L, audioPtsShiftUs(-1, 0, 8_066_000))
-        // csd-0 AAC LC 22050Hz mono (kasus nyata user) = 13 88
+        // Timestamp sintesis naik tegas dari awal trim per urutan.
+        assertEquals(2_000_000L, syntheticAudioPtsUs(0, 46_440, 2_000_000))
+        assertEquals(2_046_440L, syntheticAudioPtsUs(1, 46_440, 2_000_000))
+        assertEquals(2_092_880L, syntheticAudioPtsUs(2, 46_440, 2_000_000))
+        // Duplikat pts juga tidak monoton untuk muxer.
+        val duplikat = analyzeAudioPts(
+            listOf(0L, 46_440L, 46_440L), 0, 46_440, 0, 8_000_000,
+        )
+        assertFalse(duplikat.monotonic)
+    }
+
+    @Test
+    fun rantaiCadanganDanBatasDurasi() {
+        val scanNormal = analyzeAudioPts(
+            List(100) { it * 46_440L }, 0, 46_440, 0, 8_000_000,
+        )
+        // Codec transcode: transcode lalu sintesis.
+        assertEquals(
+            listOf(AudioAttempt.TRANSCODE, AudioAttempt.TRANSCODE_SINTESIS),
+            audioAttemptChain(AudioPlan.TRANSCODE_AAC, scanNormal),
+        )
+        assertEquals(
+            emptyList<AudioAttempt>(),
+            audioAttemptChain(AudioPlan.TANPA_SUARA, scanNormal),
+        )
+        // Trim persis 10 detik + sample sebagian di akhir: perkiraan
+        // hasil remux >10 detik, transcode memotong PCM tepat.
+        val rawSepuluh = List(220) { it * 46_440L }
+        val scanSepuluh = analyzeAudioPts(
+            rawSepuluh, 0, 46_440, 0, 10_000_000,
+        )
+        assertTrue(scanSepuluh.predictedDurationUs > 10_000_000)
+        assertEquals(
+            listOf(AudioAttempt.TRANSCODE, AudioAttempt.TRANSCODE_SINTESIS),
+            audioAttemptChain(AudioPlan.REMUX_M4A, scanSepuluh),
+        )
+        // Durasi hasil menyimpang jauh (mis. timescale HE-AAC salah
+        // membuat durasi dua kali lipat) terdeteksi untuk fallback.
+        assertTrue(audioDurationMismatch(8_066, 16_132))
+        assertTrue(audioDurationMismatch(8_066, 3_000))
+        assertFalse(audioDurationMismatch(8_066, 8_043))
+        assertFalse(audioDurationMismatch(8_066, 8_500))
+        assertFalse(audioDurationMismatch(0, 8_066))
+    }
+
+    @Test
+    fun heAacCoreVsKeluaranDanCsdSintesis() {
+        // Durasi frame dari rate core extractor: 1024/22050 = 46440us,
+        // sama dengan 2048 sample keluaran 44100Hz.
+        assertEquals(46_439L, audioFrameDurationUs("audio/mp4a-latm", 22_050))
+        assertEquals(23_219L, audioFrameDurationUs("audio/mp4a-latm", 44_100))
+        assertEquals(20_000L, audioFrameDurationUs("audio/opus", 48_000))
+
+        // ASC HE-AAC eksplisit: AOT 5, core 22050 stereo, ekstensi
+        // 44100. Extractor melaporkan core, muxer harus keluaran.
+        val he = parseAacAudioSpecificConfig(
+            byteArrayOf(0x2B, 0x92.toByte(), 0x08),
+        )
+        assertEquals(5, he?.objectType)
+        assertEquals(22_050, he?.coreSampleRate)
+        assertEquals(2, he?.coreChannels)
+        assertEquals(44_100, he?.outputSampleRate)
+        assertEquals(2, he?.outputChannels)
+        assertTrue(he?.isHeAac == true)
+
+        // ASC HE-AAC PS: AOT 29, core 22050 mono -> keluaran 44100 stereo.
+        val ps = parseAacAudioSpecificConfig(
+            byteArrayOf(0xEB.toByte(), 0x8A.toByte(), 0x08),
+        )
+        assertEquals(29, ps?.objectType)
+        assertEquals(22_050, ps?.coreSampleRate)
+        assertEquals(1, ps?.coreChannels)
+        assertEquals(44_100, ps?.outputSampleRate)
+        assertEquals(2, ps?.outputChannels)
+
+        // ASC AAC LC 22050 mono = 13 88, keluaran sama dengan core.
+        val lc = parseAacAudioSpecificConfig(
+            byteArrayOf(0x13, 0x88.toByte()),
+        )
+        assertEquals(2, lc?.objectType)
+        assertEquals(22_050, lc?.outputSampleRate)
+        assertEquals(1, lc?.outputChannels)
+        assertFalse(lc?.isHeAac == true)
+        assertNull(parseAacAudioSpecificConfig(byteArrayOf(0x13)))
+        assertNull(parseAacAudioSpecificConfig(ByteArray(0)))
+
+        // csd-0 sintesis bila hilang (kasus lama tetap tertutup).
         assertEquals(
             listOf<Byte>(0x13, 0x88.toByte()),
             aacAudioSpecificConfig(2, 22_050, 1)?.toList(),
         )
-        // AAC LC 44100 stereo = 12 10
         assertEquals(
             listOf<Byte>(0x12, 0x10),
             aacAudioSpecificConfig(2, 44_100, 2)?.toList(),
         )
         assertNull(aacAudioSpecificConfig(2, 12_345, 1))
-        assertNull(aacAudioSpecificConfig(2, 22_050, 0))
         assertEquals(7, aacSampleRateIndex(22_050))
-        assertEquals(-1, aacSampleRateIndex(12_345))
+        assertEquals(22_050, aacSampleRateFromIndex(7))
+        assertEquals(0, aacSampleRateFromIndex(15))
+    }
+
+    @Test
+    fun segmenPcmTrimDanBatasSalin() {
+        // Chunk mulai sebelum trim: bagian awal dilewati, tanpa pad.
+        val sebelum = pcmSegmentOverlap(
+            chunkStartUs = -21_814, chunkFrames = 2048, sampleRate = 44_100,
+            startUs = 0, endUs = 8_066_000, assembledUntilUs = 0,
+        )
+        assertEquals(961, sebelum.skipFrames)
+        assertEquals(1085, sebelum.takeFrames)
+        assertEquals(0L, sebelum.padUs)
+        // Chunk mulai terlambat 3 detik: hening diisi supaya sinkron.
+        val terlambat = pcmSegmentOverlap(
+            chunkStartUs = 3_000_000, chunkFrames = 2048, sampleRate = 44_100,
+            startUs = 0, endUs = 8_066_000, assembledUntilUs = 0,
+        )
+        assertEquals(0, terlambat.skipFrames)
+        assertEquals(2048, terlambat.takeFrames)
+        assertEquals(3_000_000L, terlambat.padUs)
+        // Chunk melewati akhir trim: dipotong tepat di akhir.
+        val akhir = pcmSegmentOverlap(
+            chunkStartUs = 7_990_000, chunkFrames = 4410, sampleRate = 44_100,
+            startUs = 0, endUs = 8_000_000, assembledUntilUs = 7_990_000,
+        )
+        assertEquals(441, akhir.takeFrames)
+        assertEquals(0L, akhir.padUs)
+        // Chunk seluruhnya di luar trim: tidak diambil.
+        assertEquals(
+            0,
+            pcmSegmentOverlap(9_000_000, 2048, 44_100, 0, 8_000_000, 0)
+                .takeFrames,
+        )
+        // Batas salin video ke cache lokal.
+        assertTrue(videoCopySizeAllowed(294_697))
+        assertTrue(videoCopySizeAllowed(VIDEO_COPY_MAX_BYTES))
+        assertFalse(videoCopySizeAllowed(VIDEO_COPY_MAX_BYTES + 1))
+        assertFalse(videoCopySizeAllowed(0))
     }
 }

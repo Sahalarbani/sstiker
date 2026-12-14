@@ -297,3 +297,58 @@
   Sstiker-v1.3.2.apk 1.414.394 byte signature sama. Belum terbukti di
   HP: video yang sama suara terpasang + badge speaker, paket min 3,
   tambah ke WA, kirim + ketuk bunyi.
+- 2026-12-15 BUG audio video putaran ketiga + KOREKSI kesimpulan
+  v1.3.2: file asli user diambil via DevMCP dan di-ffprobe di VM
+  (file TIDAK di-commit): TikTok MP4 294.697 byte, video h264
+  720x1280 8,066667 dtk, audio AAC mp4a start_time 0 durasi 8,057
+  dtk, packet audio pertama pts=dts=-0,161134 dtk durasi packet
+  0,04644 dtk (1024/22050), berikutnya -0,114694, -0,068254,
+  -0,021814, +0,024626; ada elst segment 8057 media_time 7106
+  (=161ms di 44100). ffprobe membaca audio 44100Hz stereo 65kbps,
+  MediaExtractor Android melaporkan sr=22050 kanal=1 bitrate=64165
+  (HE-AAC SBR, rate core separuh keluaran). Log HP firstPtsUs=-161133
+  persis packet pertama. AKAR TERBUKTI: pts audio negatif itu sah
+  (edit list/priming), code remux berhenti di rawPtsUs<0 dan
+  transcode tidak mengumpan sample negatif, audioPtsShiftUs
+  mengabaikan pts negatif. Dugaan seek v1.3.2 GUGUR: seek tidak
+  melompat ke EOS, sample pertama memang ber-pts negatif dan loop
+  lama menganggapnya akhir file. Pelajaran: sentinel EOS Android
+  adalah sampleTrackIndex<0 / advance() false; sampleTime -1 hanyalah
+  satu nilai pts yang mungkin, jangan pernah memakai pts<0 sebagai
+  penanda EOS.
+  Perbaikan v1.3.3 (versionCode 10, pipeline tahan kondisi disetujui
+  user, bukan tambal kasus): (1) video terpilih disalin ke cache lokal
+  dulu sebelum ekstraksi frame+audio (batas 512MB, cek ruang, cleanup
+  finally + sisa lama dibersihkan, gagal salin error jujur Indonesia);
+  frame tetap jalur decode yang sama, hanya sumbernya file lokal.
+  (2) Pre-scan sample audio rentang trim sebelum jalur dipilih:
+  scan dari sample pertama container tanpa seek, normalisasi timeline
+  geseran konstan (pts negatif priming/audio terlambat di dalam
+  timeline video geseran 0 supaya sinkron; span audio seluruhnya di
+  luar timeline video = offset container digeser ke mulai 0, trim
+  tengah tetap tepat), sample sebagian masuk trim tetap diambil,
+  timestamp keluaran tidak pernah negatif, hitung sample +
+  pts pertama/terakhir + monoton dilog; nol sample sesudah
+  normalisasi = error spesifik di awal. (3) Rantai cadangan remux ->
+  transcode -> decode timestamp sintesis dari urutan sample bila pts
+  rusak/tidak monoton; pre-scan menentukan titik masuk (tidak
+  monoton langsung sintesis, audio terlambat >120ms atau perkiraan
+  hasil >10 dtk melewati remux karena edit list/batas WA), tiap
+  lapis log tahap+sebab+fallback, durasi hasil dibandingkan perkiraan
+  pre-scan. (4) HE-AAC: AudioSpecificConfig csd-0 di-parse, format
+  muxer remux memakai rate/kanal keluaran (44100 stereo) bukan core
+  (22050 mono), decoder transcode diberi format core dan rate/kanal
+  PCM aktual dibaca dari output format decoder per chunk. (5) PCM
+  transcode dirakit sejajar timeline trim (buang sebelum awal, isi
+  hening jeda awal, potong akhir trim, satu sample pre-roll priming).
+  Matriks unit test logika murni: sequence packet nyata user
+  (-161134us langkah 46440us), trim tengah pts negatif, offset besar
+  positif/negatif, pts normal, audio terlambat, nol sample dalam
+  trim, tidak monoton/duplikat, batas sebagian awal/akhir, ASC
+  HE-AAC/PS/LC, segmen PCM, batas salin. CI membuat MP4 sintetis
+  ffmpeg pts negatif + elst bila ffmpeg ada di runner (file user
+  tidak pernah di-commit).
+  CI/rilis/ukuran APK: dicatat di entri final sesudah CI hijau.
+  Belum terbukti di HP: update in-app ke v1.3.3, video kucing yang
+  sama suara terpasang + badge speaker, paket min 3 stiker, tambah
+  ke WA, kirim + ketuk bunyi, sinkron suara-gambar.

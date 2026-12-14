@@ -124,3 +124,23 @@ panjang.
    dan transcode. Log posisi audio: strategi, trackCount, audioTrack,
    sampleTrackIndex, firstPtsUs mentah, terlihat/tertulis. Rilis v1.3.2
    versionCode 9.
+
+9. v1.3.3 pipeline audio video tahan kondisi (2026-12-15): koreksi
+   akar bug v1.3.0-v1.3.2 — pts audio negatif sah (edit list/priming
+   HE-AAC, packet pertama file user -161ms) diperlakukan code lama
+   sebagai akhir file; dugaan seek v1.3.2 gugur oleh ffprobe file
+   asli. Video terpilih disalin ke cache lokal dulu (maks 512MB,
+   cleanup, gagal = error jujur) sebelum ekstraksi frame+audio.
+   Pre-scan sample audio rentang trim + normalisasi timeline geseran
+   konstan (negatif priming/terlambat sinkron tanpa geseran, offset
+   container besar digeser ke 0), sample sebagian masuk trim diambil,
+   timestamp keluaran tidak negatif, EOS hanya dari
+   sampleTrackIndex/advance(). Rantai cadangan remux -> transcode ->
+   decode timestamp sintesis dari urutan sample bila pts tidak
+   monoton/rusak, titik masuk dari bukti pre-scan, log tahap+sebab
+   tiap lapis, nol sample dalam trim = error spesifik di awal.
+   HE-AAC: muxer remux memakai rate/kanal keluaran dari
+   AudioSpecificConfig (core 22050 mono -> 44100 stereo), transcode
+   membaca rate/kanal aktual output decoder. Matriks unit test
+   kondisi pts + fixture MP4 sintetis ffmpeg di CI (file user tidak
+   di-commit). Rilis v1.3.3 versionCode 10.

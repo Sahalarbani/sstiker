@@ -167,87 +167,365 @@ fun decideAudioPlan(
     }
 }
 
-/** Jenis kegagalan jalur audio untuk keputusan fallback (v1.3.1). */
-enum class AudioFailureKind {
-    /** Kegagalan internal terstruktur dari remux (Fail), mis. 0 sample. */
-    REMUX_FAIL,
-    /** Exception tak terduga dari remux, mis. muxer menolak format. */
-    REMUX_EXCEPTION,
-    /** Transcode sendiri gagal: tidak ada jalur cadangan lagi. */
-    TRANSCODE_FAIL,
-    /** User membatalkan: tidak boleh lanjut ke jalur apa pun. */
-    CANCELLED,
+/**
+ * Normalisasi timeline audio (v1.3.3, pipeline tahan kondisi).
+ *
+ * Bukti file asli user (TikTok MP4, ffprobe + log HP 2026-12-15): packet
+ * audio AAC pertama pts=-161134us, langkah 46440us (1024/22050 core
+ * HE-AAC), ada edit list (segment 8057ms, media_time 7106/44100=161ms).
+ * Pts negatif itu SAH (priming/edit list), bukan akhir file: sentinel
+ * EOS Android adalah sampleTrackIndex<0 / advance() false, sedangkan
+ * sampleTime -1 hanyalah satu nilai pts yang mungkin. Kode lama
+ * berhenti di rawPtsUs<0 sehingga remux terlihat 0 dan transcode tidak
+ * mengumpan sample negatif; dugaan seek v1.3.2 gugur.
+ *
+ * Aturan geseran KONSTAN (sinkron gambar terjaga, bukan per-sample):
+ * - Timeline presentasi normal, termasuk pts negatif kecil priming dan
+ *   audio yang mulai terlambat di dalam durasi video: geseran 0. Sample
+ *   yang sebagian masuk rentang trim tetap diambil, timestamp keluaran
+ *   di-clamp tidak pernah negatif.
+ * - Seluruh span audio berada di luar timeline video [0, durasiVideo]
+ *   (offset container besar, mis. pts mulai 3600 detik atau -3600
+ *   detik) dan durasinya masuk akal untuk video itu: geseran = pts
+ *   pertama, sehingga audio mulai di 0 dan trim di tengah tetap
+ *   memotong posisi yang benar.
+ */
+fun audioTimelineShiftUs(
+    firstPtsUs: Long?,
+    audioDurationUs: Long,
+    videoDurationUs: Long,
+): Long {
+    if (firstPtsUs == null || videoDurationUs <= 0) return 0
+    val audioEndUs = if (audioDurationUs > 0) firstPtsUs + audioDurationUs else null
+    val entirelyAfter = firstPtsUs > videoDurationUs
+    // Durasi audio tidak diketahui dan pts pertama jauh negatif: offset
+    // container, bukan priming (priming hanya sepersekian detik).
+    val entirelyBefore = (audioEndUs != null && audioEndUs <= 0) ||
+        (audioDurationUs <= 0 && firstPtsUs < -10_000_000)
+    if (!entirelyAfter && !entirelyBefore) return 0
+    // Span di luar video tetapi jauh lebih panjang dari videonya lebih
+    // mungkin audio memang di luar rentang daripada offset container.
+    if (audioDurationUs > videoDurationUs + 10_000_000) return 0
+    return firstPtsUs
 }
 
 /**
- * Keputusan fallback audio (v1.3.1, bug kasus AAC 22050 mono): SEMUA
- * kegagalan remux — Fail internal maupun Exception — jatuh ke transcode
- * AAC. Sebelumnya Fail langsung dilempar keluar sehingga transcode tidak
- * pernah jalan. Batal tidak fallback, transcode gagal tidak fallback.
+ * Durasi satu frame audio (us) untuk keputusan sample sebagian masuk
+ * trim. AAC 1024 sample per frame pada sample rate CORE extractor:
+ * HE-AAC sr core 22050 menghasilkan 46440us, sama dengan 2048 sample
+ * output 44100Hz. Opus/AMR nominal 20ms, MP3 1152 sample per frame.
  */
-fun shouldFallbackToTranscode(plan: AudioPlan, failure: AudioFailureKind): Boolean =
-    plan != AudioPlan.TRANSCODE_AAC && plan != AudioPlan.TANPA_SUARA &&
-        (failure == AudioFailureKind.REMUX_FAIL ||
-            failure == AudioFailureKind.REMUX_EXCEPTION)
-
-/** Urutan jalur audio yang dicoba: jalur awal, lalu transcode cadangan. */
-fun audioAttemptPlans(initial: AudioPlan): List<AudioPlan> =
-    if (initial == AudioPlan.TRANSCODE_AAC || initial == AudioPlan.TANPA_SUARA) {
-        listOf(initial)
-    } else {
-        listOf(initial, AudioPlan.TRANSCODE_AAC)
+fun audioFrameDurationUs(audioMime: String?, sampleRate: Int): Long {
+    val mime = audioMime?.lowercase()?.substringBefore(';')?.trim()
+    return when (mime) {
+        "audio/opus", "audio/amr-wb", "audio/amr-wb+", "audio/3gpp" -> 20_000
+        "audio/mpeg" ->
+            if (sampleRate > 0) 1152L * 1_000_000 / sampleRate else 26_000
+        else ->
+            if (sampleRate > 0) 1024L * 1_000_000 / sampleRate else 23_000
     }
+}
 
 /**
- * Strategi memposisikan extractor audio (v1.3.2). Log HP user
- * 2026-12-15 membuktikan seekTo(0, SEEK_TO_PREVIOUS_SYNC) pada track
- * audio AAC container itu membuat sampleTime langsung -1 (terlihat=0 di
- * remux DAN transcode, csd-0 ada, pratinjau berbunyi): seek ke awal
- * melompat ke EOS. Jadi start 0 tidak seek sama sekali; start > 0 boleh
- * seek, tetapi bila hasilnya nol sample, ulangi extractor segar scan
- * dari awal membuang sample sebelum start (rentang maks 10 detik, scan
- * murah). Jangan mengandalkan SEEK_TO_PREVIOUS_SYNC untuk audio AAC.
+ * Sample masuk rentang trim bila intervalnya [pts, pts+durasiFrame)
+ * tumpang tindih [start, end): sample sebagian di batas awal maupun
+ * akhir tetap diambil (mis. pts -21814us durasi 46440us untuk trim
+ * mulai 0). Durasi hasil yang melewati batas WA ditangani rantai
+ * cadangan transcode, bukan dengan membuang sample diam-diam.
  */
-enum class AudioSeekStrategy { TANPA_SEEK, SEEK, SCAN_ULANG }
-
-/** Strategi awal: start 0 tanpa seek, start > 0 seek. */
-fun initialAudioSeekStrategy(startMs: Long): AudioSeekStrategy =
-    if (startMs <= 0) AudioSeekStrategy.TANPA_SEEK else AudioSeekStrategy.SEEK
-
-/**
- * Perlu scan ulang tanpa seek? Hanya sesudah percobaan SEEK yang
- * menghasilkan nol sample terlihat (sampleTime pertama -1 atau tidak
- * ada sample masuk loop). TANPA_SEEK/SCAN_ULANG sudah scan dari awal,
- * mengulanginya tidak mengubah apa pun.
- */
-fun shouldRetryAudioScan(
-    strategy: AudioSeekStrategy,
-    firstPtsUs: Long,
-    seen: Int,
+fun audioSampleOverlapsTrim(
+    effectivePtsUs: Long,
+    frameDurationUs: Long,
+    startUs: Long,
+    endUs: Long,
 ): Boolean =
-    strategy == AudioSeekStrategy.SEEK && (firstPtsUs < 0 || seen == 0)
+    effectivePtsUs < endUs &&
+        effectivePtsUs + frameDurationUs.coerceAtLeast(1) > startUs
 
-/** Nama strategi untuk log debug. */
-fun audioSeekStrategyLogName(strategy: AudioSeekStrategy): String = when (strategy) {
-    AudioSeekStrategy.TANPA_SEEK -> "tanpa_seek"
-    AudioSeekStrategy.SEEK -> "seek"
-    AudioSeekStrategy.SCAN_ULANG -> "scan_ulang"
+/** Timestamp keluaran remux: relatif awal trim, tidak pernah negatif. */
+fun audioOutputPtsUs(effectivePtsUs: Long, startUs: Long): Long =
+    (effectivePtsUs - startUs).coerceAtLeast(0)
+
+/**
+ * Basis timestamp keluaran remux: sample pertama hasil selalu di pts 0
+ * supaya m4a tidak membawa edit list (syarat WA). Jeda awal kecil
+ * (<=120ms, batas rantai cadangan) digeser ke 0; jeda lebih besar
+ * ditangani transcode dengan hening supaya sinkron tetap terjaga.
+ * Sample sebagian sebelum awal trim basisnya awal trim (di-clamp 0).
+ */
+fun audioRemuxBaseUs(firstIncludedPtsUs: Long, startUs: Long): Long =
+    maxOf(startUs, firstIncludedPtsUs)
+
+/** Hasil pre-scan sample audio di rentang trim sebelum jalur dipilih. */
+data class AudioPreScan(
+    val totalScanned: Int,
+    val includedCount: Int,
+    /** Indeks sample pertama/terakhir yang masuk trim; -1 bila kosong. */
+    val firstIncludedIndex: Int,
+    val lastIncludedIndex: Int,
+    val firstIncludedPtsUs: Long?,
+    val lastIncludedPtsUs: Long?,
+    /** Pts sample masuk trim naik tegas (syarat muxer + decoder normal). */
+    val monotonic: Boolean,
+    /** Jeda hening di awal trim sebelum sample pertama; 0 bila pas. */
+    val lateGapUs: Long,
+    /** Perkiraan durasi file hasil dari sample masuk trim. */
+    val predictedDurationUs: Long,
+)
+
+/**
+ * Analisis daftar pts mentah hasil scan extractor (urutan container).
+ * [shiftUs] dari [audioTimelineShiftUs]; pts efektif = mentah - shift.
+ */
+fun analyzeAudioPts(
+    rawPtsUsList: List<Long>,
+    shiftUs: Long,
+    frameDurationUs: Long,
+    startUs: Long,
+    endUs: Long,
+): AudioPreScan = analyzeAudioPts(
+    rawPtsUsList.toLongArray(), rawPtsUsList.size,
+    shiftUs, frameDurationUs, startUs, endUs,
+)
+
+/** Sama seperti di atas dari array primitif hasil scan extractor. */
+fun analyzeAudioPts(
+    rawPtsUsArray: LongArray,
+    count: Int,
+    shiftUs: Long,
+    frameDurationUs: Long,
+    startUs: Long,
+    endUs: Long,
+): AudioPreScan {
+    val scanned = count.coerceIn(0, rawPtsUsArray.size)
+    var included = 0
+    var firstIndex = -1
+    var lastIndex = -1
+    var firstPts: Long? = null
+    var lastPts: Long? = null
+    var previousIncluded: Long? = null
+    var monotonic = true
+    for (index in 0 until scanned) {
+        val effectivePtsUs = rawPtsUsArray[index] - shiftUs
+        if (!audioSampleOverlapsTrim(effectivePtsUs, frameDurationUs, startUs, endUs)) {
+            continue
+        }
+        included++
+        if (firstIndex < 0) {
+            firstIndex = index
+            firstPts = effectivePtsUs
+        }
+        lastIndex = index
+        lastPts = effectivePtsUs
+        val previous = previousIncluded
+        if (previous != null && effectivePtsUs <= previous) monotonic = false
+        previousIncluded = effectivePtsUs
+    }
+    val first = firstPts
+    val last = lastPts
+    return AudioPreScan(
+        totalScanned = scanned,
+        includedCount = included,
+        firstIncludedIndex = firstIndex,
+        lastIncludedIndex = lastIndex,
+        firstIncludedPtsUs = first,
+        lastIncludedPtsUs = last,
+        monotonic = monotonic,
+        lateGapUs = if (first != null) (first - startUs).coerceAtLeast(0) else 0,
+        predictedDurationUs = if (first != null && last != null) {
+            (last + frameDurationUs.coerceAtLeast(1) - startUs).coerceAtLeast(0)
+        } else {
+            0
+        },
+    )
+}
+
+/** Satu lapis rantai cadangan audio. */
+enum class AudioAttempt { REMUX, TRANSCODE, TRANSCODE_SINTESIS }
+
+/**
+ * Rantai cadangan audio: remux -> transcode -> decode timestamp
+ * sintesis (pts dibuat dari urutan sample). Pre-scan menentukan titik
+ * masuk berdasarkan bukti, bukan mencoba jalur yang sudah terbukti
+ * akan gagal:
+ * - pts tidak monoton: langsung sintesis (muxer/decoder normal menolak
+ *   atau mengacaukan urutan).
+ * - audio mulai terlambat >120ms di dalam trim: remux akan membuat
+ *   edit list/jeda awal (WA minta m4a tanpa edit list), transcode
+ *   mengisi hening di awal supaya sinkron.
+ * - perkiraan hasil remux >10 detik (sample sebagian di akhir trim
+ *   persis 10 detik): transcode memotong PCM tepat di akhir trim.
+ * Kegagalan tiap lapis (selain batal) lanjut ke lapis berikutnya.
+ */
+fun audioAttemptChain(plan: AudioPlan, preScan: AudioPreScan): List<AudioAttempt> {
+    if (plan == AudioPlan.TANPA_SUARA) return emptyList()
+    if (!preScan.monotonic) return listOf(AudioAttempt.TRANSCODE_SINTESIS)
+    if (plan == AudioPlan.TRANSCODE_AAC) {
+        return listOf(AudioAttempt.TRANSCODE, AudioAttempt.TRANSCODE_SINTESIS)
+    }
+    if (preScan.lateGapUs > 120_000 ||
+        preScan.predictedDurationUs > WaSpec.SOUND_MAX_MS * 1000
+    ) {
+        return listOf(AudioAttempt.TRANSCODE, AudioAttempt.TRANSCODE_SINTESIS)
+    }
+    return listOf(
+        AudioAttempt.REMUX,
+        AudioAttempt.TRANSCODE,
+        AudioAttempt.TRANSCODE_SINTESIS,
+    )
+}
+
+/** Sebab lapis awal dilewati, untuk log; null bila mulai dari remux. */
+fun audioChainSkipReason(plan: AudioPlan, preScan: AudioPreScan): String? = when {
+    plan == AudioPlan.TANPA_SUARA -> "tanpa_suara"
+    !preScan.monotonic -> "pts_tidak_monoton"
+    plan == AudioPlan.TRANSCODE_AAC -> "codec_transcode"
+    preScan.lateGapUs > 120_000 -> "audio_mulai_terlambat_${preScan.lateGapUs}us"
+    preScan.predictedDurationUs > WaSpec.SOUND_MAX_MS * 1000 ->
+        "perkiraan_durasi_${preScan.predictedDurationUs}us"
+    else -> null
+}
+
+/** Timestamp sintesis sample ke-[indexInTrim] dari urutan container. */
+fun syntheticAudioPtsUs(indexInTrim: Int, frameDurationUs: Long, startUs: Long): Long =
+    startUs + indexInTrim.coerceAtLeast(0) * frameDurationUs.coerceAtLeast(1)
+
+/**
+ * Durasi hasil menyimpang jauh dari perkiraan pre-scan (mis. remux
+ * HE-AAC yang timescale-nya salah membuat durasi dua kali lipat, atau
+ * decoder membuang separuh sample): lapis berikutnya harus mencoba.
+ * Toleransi longgar supaya perbedaan priming/padding tidak memicu.
+ */
+fun audioDurationMismatch(expectedMs: Long, actualMs: Long): Boolean {
+    if (expectedMs <= 0 || actualMs <= 0) return false
+    val tolerance = maxOf(750L, expectedMs / 4)
+    return kotlin.math.abs(actualMs - expectedMs) > tolerance
+}
+
+/** Batas salin video ke cache lokal sebelum ekstraksi (512 MB). */
+const val VIDEO_COPY_MAX_BYTES = 512L * 1024 * 1024
+
+fun videoCopySizeAllowed(sizeBytes: Long): Boolean =
+    sizeBytes in 1..VIDEO_COPY_MAX_BYTES
+
+/**
+ * Potongan PCM decoder yang masuk rentang trim: berapa frame dilewati
+ * di awal chunk (chunk mulai sebelum trim), berapa frame diambil, dan
+ * berapa us hening yang harus diisi sebelum chunk (audio mulai
+ * terlambat / jeda). [assembledUntilUs] adalah posisi timeline hasil
+ * yang sudah terisi, relatif awal trim.
+ */
+data class PcmSegment(val skipFrames: Int, val takeFrames: Int, val padUs: Long)
+
+fun pcmSegmentOverlap(
+    chunkStartUs: Long,
+    chunkFrames: Int,
+    sampleRate: Int,
+    startUs: Long,
+    endUs: Long,
+    assembledUntilUs: Long,
+): PcmSegment {
+    if (chunkFrames <= 0 || sampleRate <= 0 || endUs <= startUs) {
+        return PcmSegment(0, 0, 0)
+    }
+    val chunkEndUs = chunkStartUs + chunkFrames.toLong() * 1_000_000 / sampleRate
+    if (chunkEndUs <= startUs || chunkStartUs >= endUs) {
+        return PcmSegment(chunkFrames, 0, 0)
+    }
+    val skipUs = (startUs - chunkStartUs).coerceAtLeast(0)
+    val skipFrames = (skipUs * sampleRate / 1_000_000).toInt()
+        .coerceAtMost(chunkFrames)
+    val takeEndUs = minOf(chunkEndUs, endUs)
+    val takeFrames = ((takeEndUs - maxOf(chunkStartUs, startUs)) *
+        sampleRate / 1_000_000).toInt()
+        .coerceIn(0, chunkFrames - skipFrames)
+    val segmentStartUs = maxOf(chunkStartUs, startUs) - startUs
+    val padUs = (segmentStartUs - assembledUntilUs).coerceAtLeast(0)
+    return PcmSegment(skipFrames, takeFrames, padUs)
+}
+
+/** Konfigurasi AAC dari AudioSpecificConfig (csd-0). */
+data class AacConfig(
+    val objectType: Int,
+    val coreSampleRate: Int,
+    val coreChannels: Int,
+    /** Rate/kanal keluaran decoder: HE-AAC SBR menggandakan rate core. */
+    val outputSampleRate: Int,
+    val outputChannels: Int,
+) {
+    val isHeAac: Boolean get() = objectType == 5 || objectType == 29
+}
+
+fun aacSampleRateFromIndex(index: Int): Int = when (index) {
+    0 -> 96_000
+    1 -> 88_200
+    2 -> 64_000
+    3 -> 48_000
+    4 -> 44_100
+    5 -> 32_000
+    6 -> 24_000
+    7 -> 22_050
+    8 -> 16_000
+    9 -> 12_000
+    10 -> 11_025
+    11 -> 8_000
+    12 -> 7_350
+    else -> 0
 }
 
 /**
- * Geseran timestamp audio bila pts sample pertama jauh di luar rentang
- * trim (offset pts container, mis. audio mulai di pts raksasa): pts
- * efektif = pts mentah - geseran, sehingga sample pertama dianggap di
- * start trim. Pts normal (sample pertama di sekitar/sebelum start, atau
- * audio memang mulai terlambat di dalam rentang) tidak digeser supaya
- * sinkron dengan gambar tetap terjaga.
+ * Parse AudioSpecificConfig AAC (csd-0 extractor). HE-AAC eksplisit
+ * (object type 5 SBR / 29 PS) membawa extension sampling frequency:
+ * extractor Android melaporkan rate CORE (mis. 22050 mono) padahal
+ * keluaran decoder 44100 stereo. Format muxer remux harus memakai
+ * rate/kanal keluaran supaya container hasil sama dengan aslinya;
+ * decoder transcode diberi format core + csd-0 apa adanya dan rate
+ * aktualnya dibaca dari output format decoder. Null bila bytes tidak
+ * cukup / tidak masuk akal.
  */
-fun audioPtsShiftUs(firstPtsUs: Long, startUs: Long, endUs: Long): Long {
-    if (firstPtsUs < 0 || endUs <= startUs) return 0
-    if (firstPtsUs > endUs) return firstPtsUs - startUs
-    if (firstPtsUs < startUs - (endUs - startUs)) return firstPtsUs - startUs
-    return 0
+fun parseAacAudioSpecificConfig(bytes: ByteArray): AacConfig? {
+    if (bytes.size < 2) return null
+    var bitPos = 0
+    fun readBits(count: Int): Int? {
+        if (bitPos + count > bytes.size * 8) return null
+        var value = 0
+        repeat(count) {
+            val byte = bytes[bitPos / 8].toInt() and 0xFF
+            val bit = (byte shr (7 - bitPos % 8)) and 1
+            value = (value shl 1) or bit
+            bitPos++
+        }
+        return value
+    }
+    var objectType = readBits(5) ?: return null
+    if (objectType == 31) {
+        objectType = 32 + (readBits(6) ?: return null)
+    }
+    val sfIndex = readBits(4) ?: return null
+    val coreRate = if (sfIndex == 15) {
+        readBits(24) ?: return null
+    } else {
+        aacSampleRateFromIndex(sfIndex)
+    }
+    val channelConfig = readBits(4) ?: return null
+    val coreChannels = if (channelConfig == 7) 8 else channelConfig
+    if (coreRate <= 0 || coreChannels !in 1..8) return null
+    var outputRate = coreRate
+    var outputChannels = coreChannels
+    if (objectType == 5 || objectType == 29) {
+        val extSfIndex = readBits(4) ?: return null
+        val extRate = if (extSfIndex == 15) {
+            readBits(24) ?: return null
+        } else {
+            aacSampleRateFromIndex(extSfIndex)
+        }
+        if (extRate > 0) outputRate = extRate
+        // Parametric stereo: core mono jadi stereo di keluaran.
+        if (objectType == 29) outputChannels = 2
+    }
+    return AacConfig(objectType, coreRate, coreChannels, outputRate, outputChannels)
 }
+
 
 /** Indeks sample rate AudioSpecificConfig AAC; -1 bila tidak dikenal. */
 fun aacSampleRateIndex(sampleRate: Int): Int = when (sampleRate) {
@@ -292,21 +570,6 @@ fun audioPlanExtension(plan: AudioPlan): String? = when (plan) {
 }
 
 /**
- * Sample audio remux masuk rentang trim: mulai tidak sebelum start, dan
- * selesai tidak sesudah end (frame terakhir yang melewati end dibuang
- * supaya durasi file tidak melewati 10 detik gara-gara satu frame).
- */
-fun audioSampleIncluded(
-    ptsUs: Long,
-    startUs: Long,
-    endUs: Long,
-    frameDurationUs: Long,
-): Boolean {
-    if (ptsUs < startUs) return false
-    return if (frameDurationUs > 0) ptsUs + frameDurationUs <= endUs else ptsUs < endUs
-}
-
-/**
  * Batas sample PCM yang di-encode AAC: durasi trim dikurangi satu frame
  * AAC (1024 sample) untuk priming/padding encoder, supaya durasi file
  * hasil tidak melewati batas 10 detik.
@@ -333,7 +596,7 @@ fun downmixToMono(interleaved: ShortArray, channels: Int): ShortArray {
 fun resampleMono(input: ShortArray, inRate: Int, outRate: Int): ShortArray {
     if (input.isEmpty() || inRate <= 0 || outRate <= 0) return ShortArray(0)
     if (inRate == outRate) return input.copyOf()
-    val outLength = (input.size.toLong() * outRate / inRate).toInt().coerceAtLeast(1)
+    val outLength = (input.size.toDouble() * outRate / inRate).roundToInt().coerceAtLeast(1)
     val out = ShortArray(outLength)
     for (i in 0 until outLength) {
         val pos = i.toDouble() * inRate / outRate

@@ -72,3 +72,14 @@ tetap kosong). Sekarang rentang mulai 0 tidak seek sama sekali, dan
 seek yang menghasilkan nol sample diulangi dengan extractor segar scan
 dari awal, di remux maupun transcode. Log audio mencatat strategi
 seek, indeks track, dan sampleTime pertama.
+
+## v1.3.3
+
+Perbaikan audio video berbasis bukti file asli: pts audio negatif
+(edit list/priming HE-AAC) ternyata sah dan selama ini diperlakukan
+sebagai akhir file — dugaan seek di v1.3.2 gugur. Sekarang video
+disalin ke cache lokal dulu, sample audio di-pre-scan dan timeline-nya
+dinormalisasi, lalu rantai cadangan remux -> transcode -> decode
+timestamp sintesis menangani pts negatif, offset besar, audio
+terlambat, dan pts tidak monoton. HE-AAC ditangani dengan rate/kanal
+keluaran yang benar. Log debug mencatat pre-scan dan tiap tahap.

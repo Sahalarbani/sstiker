@@ -121,6 +121,7 @@ fun AppRoot() {
         withContext(Dispatchers.IO) {
             try {
                 File(context.cacheDir, "video_audio").listFiles()?.forEach { it.delete() }
+                File(context.cacheDir, "video_source").listFiles()?.forEach { it.delete() }
             } catch (e: Exception) {
                 // Cache memang boleh dibersihkan sistem kapan saja.
             }

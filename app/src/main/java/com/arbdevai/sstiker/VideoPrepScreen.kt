@@ -184,81 +184,117 @@ fun VideoPrepScreen(
         cancelFlag.set(false)
         playing = false
         videoView?.pause()
-        stage = "Mengambil frame video..."
+        stage = "Menyalin video..."
         progress = 0f
         scope.launch {
-            val framesResult = withContext(Dispatchers.IO) {
-                VideoEngine.extractFrames(
-                    context, uri, startMs, durationMs, fps,
-                    onProgress = { done, total ->
-                        if (total > 0) {
-                            val frac = done.toFloat() / total
-                            progress = if (wantSound) frac * 0.7f else frac
+            // Salin ke cache lokal dulu: ekstraksi frame+audio dari file
+            // lokal konsisten, tidak tergantung provider Uri. File lokal
+            // dihapus di finally apa pun hasil ekstraksinya.
+            val copyResult = withContext(Dispatchers.IO) {
+                VideoEngine.copyToCache(
+                    context, uri,
+                    onProgress = { copied, total ->
+                        if (total != null && total > 0) {
+                            progress = 0.1f * copied.toFloat() / total
                         }
                     },
                     isCancelled = { cancelFlag.get() },
                 )
             }
-            when (framesResult) {
-                is VideoFramesResult.Cancelled -> {
+            val localFile = when (copyResult) {
+                is VideoCopyResult.Success -> copyResult.file
+                is VideoCopyResult.Cancelled -> {
                     extracting = false
                     toast("Pembuatan stiker video dibatalkan.")
+                    return@launch
                 }
-                is VideoFramesResult.Failure -> {
+                is VideoCopyResult.Failure -> {
                     extracting = false
-                    toast(framesResult.error.message)
+                    toast(copyResult.error.message)
+                    return@launch
                 }
-                is VideoFramesResult.Success -> {
-                    val source = framesResult.source
-                    if (!wantSound) {
-                        extracting = false
-                        onReady(
-                            source, null,
-                            if (!current.hasAudio) {
-                                "Video ini tidak punya suara, stiker dibuat tanpa suara."
-                            } else {
-                                "Stiker dibuat tanpa suara sesuai pilihanmu."
-                            },
-                        )
-                        return@launch
-                    }
-                    stage = "Mengambil suara asli video..."
-                    val stagingBase = File(
-                        File(context.cacheDir, "video_audio").apply { mkdirs() },
-                        "sound_" + newId(),
-                    )
-                    // Rentang yang sama persis dengan frame (trim hasil
-                    // clamp mesin) supaya gambar dan suara sinkron.
-                    val audioResult = withContext(Dispatchers.IO) {
-                        VideoEngine.extractAudio(
-                            context, uri,
-                            framesResult.trim.startMs, framesResult.trim.durationMs,
-                            stagingBase,
-                            onProgress = { done, total ->
-                                if (total > 0) {
-                                    progress = 0.7f + 0.3f * done.toFloat() / total
+            }
+            try {
+                stage = "Mengambil frame video..."
+                val framesResult = withContext(Dispatchers.IO) {
+                    VideoEngine.extractFrames(
+                        context, localFile, startMs, durationMs, fps,
+                        onProgress = { done, total ->
+                            if (total > 0) {
+                                val frac = done.toFloat() / total
+                                progress = if (wantSound) {
+                                    0.1f + frac * 0.6f
+                                } else {
+                                    0.1f + frac * 0.9f
                                 }
-                            },
-                            isCancelled = { cancelFlag.get() },
-                        )
+                            }
+                        },
+                        isCancelled = { cancelFlag.get() },
+                    )
+                }
+                when (framesResult) {
+                    is VideoFramesResult.Cancelled -> {
+                        extracting = false
+                        toast("Pembuatan stiker video dibatalkan.")
                     }
-                    extracting = false
-                    when (audioResult) {
-                        is VideoAudioResult.Success -> onReady(
-                            source,
-                            PendingVideoSound(audioResult.file, audioResult.info),
-                            null,
+                    is VideoFramesResult.Failure -> {
+                        extracting = false
+                        toast(framesResult.error.message)
+                    }
+                    is VideoFramesResult.Success -> {
+                        val source = framesResult.source
+                        if (!wantSound) {
+                            extracting = false
+                            onReady(
+                                source, null,
+                                if (!current.hasAudio) {
+                                    "Video ini tidak punya suara, stiker dibuat tanpa suara."
+                                } else {
+                                    "Stiker dibuat tanpa suara sesuai pilihanmu."
+                                },
+                            )
+                            return@launch
+                        }
+                        stage = "Mengambil suara asli video..."
+                        val stagingBase = File(
+                            File(context.cacheDir, "video_audio").apply { mkdirs() },
+                            "sound_" + newId(),
                         )
-                        is VideoAudioResult.NoAudio -> onReady(
-                            source, null,
-                            "Video ini tidak punya track suara, stiker dibuat tanpa suara.",
-                        )
-                        is VideoAudioResult.Cancelled ->
-                            toast("Pembuatan stiker video dibatalkan.")
-                        is VideoAudioResult.Failure ->
-                            audioFail = source to audioResult.error.message
+                        // Rentang yang sama persis dengan frame (trim hasil
+                        // clamp mesin) supaya gambar dan suara sinkron.
+                        val audioResult = withContext(Dispatchers.IO) {
+                            VideoEngine.extractAudio(
+                                context, localFile,
+                                framesResult.trim.startMs, framesResult.trim.durationMs,
+                                stagingBase,
+                                onProgress = { done, total ->
+                                    if (total > 0) {
+                                        progress = 0.7f + 0.3f * done.toFloat() / total
+                                    }
+                                },
+                                isCancelled = { cancelFlag.get() },
+                            )
+                        }
+                        extracting = false
+                        when (audioResult) {
+                            is VideoAudioResult.Success -> onReady(
+                                source,
+                                PendingVideoSound(audioResult.file, audioResult.info),
+                                null,
+                            )
+                            is VideoAudioResult.NoAudio -> onReady(
+                                source, null,
+                                "Video ini tidak punya track suara, stiker dibuat tanpa suara.",
+                            )
+                            is VideoAudioResult.Cancelled ->
+                                toast("Pembuatan stiker video dibatalkan.")
+                            is VideoAudioResult.Failure ->
+                                audioFail = source to audioResult.error.message
+                        }
                     }
                 }
+            } finally {
+                localFile.delete()
             }
         }
     }
