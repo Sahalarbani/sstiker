@@ -566,8 +566,24 @@ fun AboutScreen(onBack: () -> Unit, toast: (String) -> Unit) {
                 "pesannya ditampilkan apa adanya.",
         )
         AboutSection(
+            "Stiker dari video + suara asli",
+            "Di detail paket ketuk Video, pilih video dari galeri (atau Pilih file " +
+                "gambar/video). Atur mulai dan durasi potongan maks 10 detik, " +
+                "kehalusan gerak 10/12/15 fps, dan saklar suara asli video: " +
+                "gambar gerak dan suara aslinya diambil dari rentang yang sama " +
+                "persis, seperti stiker suara bawaan WhatsApp. Lanjut ke editor " +
+                "animasi untuk pas/penuhi, hapus background, dan teks; potongan " +
+                "dan kecepatan dikunci di editor supaya suara tetap sinkron. " +
+                "Batasnya animated WebP 512x512 maks 500 KB dan suara maks " +
+                "1 MB / 10 detik. Video tanpa suara, atau saklar dimatikan, " +
+                "jadi stiker animasi tanpa suara. Suara bisa diganti atau " +
+                "dihapus kapan saja lewat menu Suara stiker itu. Stiker " +
+                "bersuara ditandai ikon suara kecil di thumbnail-nya.",
+        )
+        AboutSection(
             "Suara stiker",
-            "Tiap stiker bisa punya suara .opus/.m4a (import atau rekam maks 10 detik). " +
+            "Tiap stiker bisa punya suara .opus/.m4a (dari video, import, atau " +
+                "rekam maks 10 detik). " +
                 "Dokumen resmi WhatsApp menyebut suara dari paket pihak ketiga butuh " +
                 "WhatsApp ${WaSpec.SOUND_MIN_WA} ke atas dan versi lama mengabaikan " +
                 "suaranya (paketnya tetap masuk). Tapi stiker suara native sudah bunyi " +
@@ -588,9 +604,9 @@ fun AboutScreen(onBack: () -> Unit, toast: (String) -> Unit) {
         )
         AboutSection(
             "Yang belum ada",
-            "Stiker animasi dari video dan hapus background AI belum ada; " +
-                "itu roadmap berikutnya, bukan setengah jadi. Hapus background " +
-                "memakai tongkat ajaib + kuas manual.",
+            "Hapus background AI belum ada; itu roadmap berikutnya, bukan " +
+                "setengah jadi. Hapus background memakai tongkat ajaib + " +
+                "kuas manual.",
         )
         AboutPanel("Pembaruan") {
         status?.let {
