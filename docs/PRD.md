@@ -144,3 +144,23 @@ panjang.
    membaca rate/kanal aktual output decoder. Matriks unit test
    kondisi pts + fixture MP4 sintetis ffmpeg di CI (file user tidak
    di-commit). Rilis v1.3.3 versionCode 10.
+
+10. v1.3.4 penjaga duplikat gambar (2026-12-15): bukti paket "audio"
+    user berisi stiker lama tanpa suara + stiker baru bersuara dengan
+    file WebP identik byte-per-byte; WhatsApp hanya menampilkan satu
+    (yang lama) di tray. Deteksi SHA-256 isi file WebP di dalam satu
+    paket pada semua jalur simpan (editor statis, editor animasi/video,
+    duplikat stiker, import lewat editor); hash disimpan di packs.json
+    ("hash"), data lama dihitung dari file saat dibutuhkan tanpa
+    mengubah format lama. Dialog "Gambar ini sudah ada di paket" +
+    konteks suara, pilihan Ganti yang lama (disarankan kecuali
+    membuang suara lama; posisi urutan dipertahankan, file gambar +
+    suara lama dihapus, image_data_version naik), Tetap simpan
+    keduanya (peringatan WA hanya menampilkan satu), Batal (hasil edit
+    tetap di editor). Duplikat stiker diperingatkan sebelum menyalin.
+    Badge Duplikat di grid paket. Tambah ke WhatsApp memperingatkan
+    paket yang sudah terlanjur duplikat dengan pilihan perbaiki
+    otomatis (pertahankan yang bersuara; sama-sama bersuara/tidak,
+    pertahankan yang lebih baru; file yang dibuang ikut dihapus) atau
+    lanjut apa adanya. Hash sama di paket lain tetap boleh. Pipeline
+    audio video v1.3.3 tidak diubah. Rilis v1.3.4 versionCode 11.

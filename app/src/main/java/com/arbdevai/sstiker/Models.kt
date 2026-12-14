@@ -36,6 +36,9 @@ data class StickerItem(
     val animated: Boolean = false,
     val frameCount: Int = 0,
     val durationMs: Int = 0,
+    // SHA-256 isi file WebP (penjaga duplikat v1.3.4). Kosong = data lama
+    // belum dihitung; diisi saat dibutuhkan, lihat Duplicate.kt.
+    val imageHash: String = "",
 )
 
 data class StickerPack(
@@ -177,6 +180,7 @@ class PackStore(private val filesDir: File) {
                             animated = s.optBoolean("animated", false),
                             frameCount = s.optInt("frames", 0),
                             durationMs = s.optInt("durationMs", 0),
+                            imageHash = s.optString("hash", ""),
                         )
                     )
                 }
@@ -225,6 +229,7 @@ class PackStore(private val filesDir: File) {
                         .put("animated", s.animated)
                         .put("frames", s.frameCount)
                         .put("durationMs", s.durationMs)
+                        .put("hash", s.imageHash)
                 )
             }
             arr.put(

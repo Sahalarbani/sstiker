@@ -99,7 +99,23 @@ private sealed interface Screen {
     data object About : Screen
 }
 
-private data class AnimSaveOutcome(val ok: Boolean, val message: String)
+private data class AnimSaveOutcome(
+    val ok: Boolean,
+    val message: String,
+    // File duplikat lama yang diganti; dihapus hanya sesudah simpan
+    // terbukti sukses supaya rollback tidak kehilangan file.
+    val filesToDelete: List<File> = emptyList(),
+)
+
+/** Dialog duplikat gambar saat simpan editor (statis/animasi/video). */
+private class DuplicatePrompt(
+    val existingNumber: Int,
+    val existingHasSound: Boolean,
+    val newHasSound: Boolean,
+    val onReplace: () -> Unit,
+    val onKeepBoth: () -> Unit,
+    val onCancel: () -> Unit,
+)
 
 @Composable
 fun AppRoot() {
@@ -114,6 +130,7 @@ fun AppRoot() {
     // user keluar editor tanpa simpan.
     var pendingSound by remember { mutableStateOf<PendingVideoSound?>(null) }
     var animSaving by remember { mutableStateOf(false) }
+    var duplicatePrompt by remember { mutableStateOf<DuplicatePrompt?>(null) }
     var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
     LaunchedEffect(Unit) {
         // Staging suara video hanya hidup di memori; sisa dari proses yang
@@ -265,6 +282,7 @@ fun AppRoot() {
                                 pack.imageDataVersion++; persist()
                             },
                             onChanged = { refreshTray(pack) },
+                            onPersistOnly = { persist() },
                             onNewSticker = { bmp ->
                                 clearPendingSound()
                                 editorBitmap = bmp
@@ -346,34 +364,110 @@ fun AppRoot() {
                                         toast("Gagal: gambar tidak bisa dikompres ke <=100 KB pada 512x512. Coba potong/zoom lebih dekat atau kurangi detail, lalu Simpan lagi.")
                                         return@launch
                                     }
-                                    try {
-                                    withContext(Dispatchers.IO) {
-                                        val dir = store.packDir(pack.id).apply { mkdirs() }
-                                        if (s.stickerId == null) {
-                                            val id = newId()
-                                            val fileName = "$id.webp"
-                                            File(dir, fileName).writeBytes(result.bytes)
-                                            pack.stickers.add(
-                                                StickerItem(id, fileName, result.bytes.size.toLong())
-                                            )
-                                        } else {
-                                            val idx = pack.stickers.indexOfFirst { it.id == s.stickerId }
-                                            if (idx >= 0) {
-                                                val old = pack.stickers[idx]
-                                                File(dir, old.fileName).writeBytes(result.bytes)
-                                                pack.stickers[idx] =
-                                                    old.copy(sizeBytes = result.bytes.size.toLong())
+                                    // Penjaga duplikat: hash isi WebP hasil
+                                    // encode dibandingkan dengan stiker lain
+                                    // di paket ini (data lama dihitung dari
+                                    // file). Editor statis tidak membawa
+                                    // suara baru; edit stiker bersuara
+                                    // mempertahankan suara lamanya.
+                                    val newHash = sha256Hex(result.bytes)
+                                    val dupIndex = withContext(Dispatchers.IO) {
+                                        val hashes = resolveStickerHashes(pack, store)
+                                        if (applyStickerHashes(pack, hashes)) persist()
+                                        findDuplicateIndex(
+                                            pack.stickers, hashes, newHash, s.stickerId,
+                                        )
+                                    }
+                                    fun doSave(replace: Boolean) {
+                                        scope.launch {
+                                            try {
+                                                withContext(Dispatchers.IO) {
+                                                    val dir = store.packDir(pack.id)
+                                                        .apply { mkdirs() }
+                                                    val dup = if (replace &&
+                                                        dupIndex in pack.stickers.indices
+                                                    ) {
+                                                        pack.stickers[dupIndex]
+                                                    } else {
+                                                        null
+                                                    }
+                                                    if (s.stickerId == null) {
+                                                        val id = newId()
+                                                        val fileName = "$id.webp"
+                                                        File(dir, fileName)
+                                                            .writeBytes(result.bytes)
+                                                        val item = StickerItem(
+                                                            id, fileName,
+                                                            result.bytes.size.toLong(),
+                                                            imageHash = newHash,
+                                                        )
+                                                        if (dup != null) {
+                                                            // Posisi stiker lama
+                                                            // dipertahankan.
+                                                            pack.stickers[dupIndex] = item
+                                                        } else {
+                                                            pack.stickers.add(item)
+                                                        }
+                                                    } else {
+                                                        val idx = pack.stickers
+                                                            .indexOfFirst { st ->
+                                                                st.id == s.stickerId
+                                                            }
+                                                        if (idx >= 0) {
+                                                            val oldItem = pack.stickers[idx]
+                                                            File(dir, oldItem.fileName)
+                                                                .writeBytes(result.bytes)
+                                                            pack.stickers[idx] = oldItem.copy(
+                                                                sizeBytes =
+                                                                    result.bytes.size.toLong(),
+                                                                imageHash = newHash,
+                                                            )
+                                                            if (dup != null) {
+                                                                pack.stickers.removeAll { st ->
+                                                                    st.id == dup.id
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                    if (dup != null) {
+                                                        File(dir, dup.fileName).delete()
+                                                        dup.soundFileName?.let {
+                                                            File(dir, it).delete()
+                                                        }
+                                                    }
+                                                }
+                                            } catch (e: Exception) {
+                                                DebugLog.log(context, "simpan", "gagal exception=${e.javaClass.simpleName}")
+                                                toast("Stiker gagal disimpan: ${e.message ?: "penyimpanan bermasalah"}. Hasil edit masih di editor, coba Simpan lagi.")
+                                                return@launch
                                             }
+                                            refreshTray(pack)
+                                            toast("Stiker tersimpan: ${formatBytes(result.bytes.size.toLong())} (kualitas WebP ${result.quality}).")
+                                            screen = Screen.PackDetail(pack.id)
                                         }
                                     }
-                                    } catch (e: Exception) {
-                                        DebugLog.log(context, "simpan", "gagal exception=${e.javaClass.simpleName}")
-                                        toast("Stiker gagal disimpan: ${e.message ?: "penyimpanan bermasalah"}. Hasil edit masih di editor, coba Simpan lagi.")
-                                        return@launch
+                                    if (dupIndex < 0) {
+                                        doSave(replace = false)
+                                    } else {
+                                        val existing = pack.stickers[dupIndex]
+                                        val selfSound = pack.stickers
+                                            .firstOrNull { it.id == s.stickerId }
+                                            ?.soundFileName != null
+                                        duplicatePrompt = DuplicatePrompt(
+                                            existingNumber = dupIndex + 1,
+                                            existingHasSound =
+                                                existing.soundFileName != null,
+                                            newHasSound = selfSound,
+                                            onReplace = { doSave(replace = true) },
+                                            onKeepBoth = { doSave(replace = false) },
+                                            onCancel = {
+                                                toast(
+                                                    "Simpan dibatalkan; hasil edit " +
+                                                        "masih di editor.",
+                                                )
+                                            },
+                                        )
                                     }
-                                    refreshTray(pack)
-                                    toast("Stiker tersimpan: ${formatBytes(result.bytes.size.toLong())} (kualitas WebP ${result.quality}).")
-                                    screen = Screen.PackDetail(pack.id)
                                 }
                             },
                         )
@@ -461,6 +555,13 @@ fun AppRoot() {
                             lockTrimSpeed = source.format == "video",
                             onSave = { result ->
                                 if (animSaving) return@AnimEditorScreen
+                                // Penjaga duplikat (v1.3.4): hash isi WebP
+                                // hasil encode vs stiker lain di paket ini.
+                                // Berlaku editor animasi + hasil video
+                                // (suara asli = pending). Dialog dulu,
+                                // simpan atomik di bawah tidak berubah.
+                                val newHash = sha256Hex(result.bytes)
+                                fun doAnimSave(replaceDupId: String?) {
                                 animSaving = true
                                 scope.launch {
                                     // Simpan atomik: webp + suara ditulis ke
@@ -588,12 +689,28 @@ fun AppRoot() {
                                                 animated = true,
                                                 frameCount = result.frameCount,
                                                 durationMs = result.durationMs,
+                                                imageHash = newHash,
                                             )
                                             val idx = pack.stickers.indexOfFirst { st ->
                                                 st.id == stickerId
                                             }
+                                            val dupItem = replaceDupId?.let { dupId ->
+                                                pack.stickers.firstOrNull {
+                                                    it.id == dupId
+                                                }
+                                            }
                                             if (idx >= 0) {
                                                 pack.stickers[idx] = item
+                                                if (dupItem != null) {
+                                                    pack.stickers.removeAll { st ->
+                                                        st.id == dupItem.id
+                                                    }
+                                                }
+                                            } else if (dupItem != null) {
+                                                // Posisi stiker lama dipertahankan.
+                                                val dupIdx = pack.stickers
+                                                    .indexOfFirst { it.id == dupItem.id }
+                                                pack.stickers[dupIdx] = item
                                             } else {
                                                 pack.stickers.add(item)
                                             }
@@ -625,6 +742,16 @@ fun AppRoot() {
                                                         ) +
                                                         ", ${result.frameCount} frame, " +
                                                         "$detik detik."
+                                                },
+                                                filesToDelete = if (dupItem != null) {
+                                                    listOfNotNull(
+                                                        File(dir, dupItem.fileName),
+                                                        dupItem.soundFileName?.let {
+                                                            File(dir, it)
+                                                        },
+                                                    )
+                                                } else {
+                                                    emptyList()
                                                 },
                                             )
                                         } catch (e: Exception) {
@@ -672,6 +799,13 @@ fun AppRoot() {
                                     }
                                     animSaving = false
                                     if (outcome.ok) {
+                                        if (outcome.filesToDelete.isNotEmpty()) {
+                                            withContext(Dispatchers.IO) {
+                                                outcome.filesToDelete.forEach {
+                                                    it.delete()
+                                                }
+                                            }
+                                        }
                                         pendingSound = null
                                         refreshTray(pack)
                                         toast(outcome.message)
@@ -680,10 +814,132 @@ fun AppRoot() {
                                         toast(outcome.message)
                                     }
                                 }
+                                }
+                                scope.launch {
+                                    val dupIndex = withContext(Dispatchers.IO) {
+                                        val hashes = resolveStickerHashes(pack, store)
+                                        if (applyStickerHashes(pack, hashes)) persist()
+                                        findDuplicateIndex(
+                                            pack.stickers, hashes, newHash, s.stickerId,
+                                        )
+                                    }
+                                    if (dupIndex < 0) {
+                                        doAnimSave(null)
+                                    } else {
+                                        val dup = pack.stickers[dupIndex]
+                                        duplicatePrompt = DuplicatePrompt(
+                                            existingNumber = dupIndex + 1,
+                                            existingHasSound =
+                                                dup.soundFileName != null,
+                                            newHasSound = pending != null ||
+                                                existing?.soundFileName != null,
+                                            onReplace = { doAnimSave(dup.id) },
+                                            onKeepBoth = { doAnimSave(null) },
+                                            onCancel = {
+                                                toast(
+                                                    "Simpan dibatalkan; hasil edit " +
+                                                        "dan suara tetap di editor.",
+                                                )
+                                            },
+                                        )
+                                    }
+                                }
                             },
                         )
                     }
                 }
+            }
+            duplicatePrompt?.let { prompt ->
+                val recommended = replaceRecommended(
+                    prompt.existingHasSound, prompt.newHasSound,
+                )
+                AlertDialog(
+                    onDismissRequest = {
+                        duplicatePrompt = null
+                        prompt.onCancel()
+                    },
+                    shape = RoundedCornerShape(Tok.Radius),
+                    title = {
+                        Text(
+                            "Gambar ini sudah ada di paket",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Tok.Text,
+                        )
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(Tok.Gap)) {
+                            Text(
+                                "Gambar yang sama persis sudah jadi stiker " +
+                                    "${prompt.existingNumber} di paket ini. " +
+                                    "WhatsApp hanya menampilkan satu dari " +
+                                    "gambar yang sama, jadi stiker satunya " +
+                                    "seolah hilang di tray.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Tok.Muted,
+                            )
+                            Text(
+                                duplicateSoundContext(
+                                    prompt.existingHasSound, prompt.newHasSound,
+                                ),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Tok.Muted,
+                            )
+                            if (recommended) {
+                                PrimaryButton(
+                                    text = "Ganti yang lama (disarankan)",
+                                    modifier = Modifier.fillMaxWidth(),
+                                    onClick = {
+                                        duplicatePrompt = null
+                                        prompt.onReplace()
+                                    },
+                                )
+                                NeutralButton(
+                                    text = "Tetap simpan keduanya",
+                                    modifier = Modifier.fillMaxWidth(),
+                                    onClick = {
+                                        duplicatePrompt = null
+                                        prompt.onKeepBoth()
+                                    },
+                                )
+                            } else {
+                                NeutralButton(
+                                    text = "Ganti yang lama",
+                                    modifier = Modifier.fillMaxWidth(),
+                                    onClick = {
+                                        duplicatePrompt = null
+                                        prompt.onReplace()
+                                    },
+                                )
+                                PrimaryButton(
+                                    text = "Tetap simpan keduanya",
+                                    modifier = Modifier.fillMaxWidth(),
+                                    onClick = {
+                                        duplicatePrompt = null
+                                        prompt.onKeepBoth()
+                                    },
+                                )
+                            }
+                            Text(
+                                "Tetap simpan keduanya berarti WhatsApp " +
+                                    "hanya menampilkan satu di tray.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Tok.Muted,
+                            )
+                        }
+                    },
+                    confirmButton = {},
+                    dismissButton = {
+                        NeutralButton(
+                            text = "Batal",
+                            height = Tok.ButtonHeightS,
+                            onClick = {
+                                duplicatePrompt = null
+                                prompt.onCancel()
+                            },
+                        )
+                    },
+                    containerColor = Tok.Surface,
+                )
             }
         }
     }
@@ -1111,6 +1367,7 @@ private fun PackDetailScreen(
     onBack: () -> Unit,
     onEditMeta: (String, String) -> Unit,
     onChanged: () -> Unit,
+    onPersistOnly: () -> Unit,
     onNewSticker: (Bitmap) -> Unit,
     onAnimatedSticker: (AnimSource, Boolean) -> Unit,
     onVideoSticker: (Uri, Boolean) -> Unit,
@@ -1130,6 +1387,20 @@ private fun PackDetailScreen(
     var waStatus by remember(pack.id, pack.imageDataVersion) { mutableStateOf<String?>(null) }
     var waLoaded by remember(pack.id, pack.imageDataVersion) { mutableStateOf(false) }
     var refreshTick by remember { mutableStateOf(0) }
+    var duplicateIds by remember(pack.id) { mutableStateOf<Set<String>>(emptySet()) }
+    var waDuplicate by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var duplicateStickerWarn by remember { mutableStateOf<StickerItem?>(null) }
+
+    // Badge duplikat: hash data lama dihitung dari file sekali lalu
+    // disimpan (persist saja, image_data_version tidak naik karena isi
+    // paket tidak berubah).
+    LaunchedEffect(pack.id, pack.imageDataVersion, pack.stickers.size) {
+        duplicateIds = withContext(Dispatchers.IO) {
+            val hashes = resolveStickerHashes(pack, store)
+            if (applyStickerHashes(pack, hashes)) onPersistOnly()
+            duplicateStickerIds(pack.stickers, hashes)
+        }
+    }
 
     BackHandler { onBack() }
 
@@ -1279,7 +1550,7 @@ private fun PackDetailScreen(
         }
     }
 
-    fun startAdd(targetPackage: String) {
+    fun startAdd(targetPackage: String, skipDuplicateCheck: Boolean = false) {
         val error = validatePackForWhatsApp(pack.name, pack.publisher, pack.stickers.size)
         if (error != null) { toast(error); return }
         val trayFile = store.stickerFile(pack.id, pack.trayFileName)
@@ -1301,10 +1572,28 @@ private fun PackDetailScreen(
         if (packCount > WaSpec.APP_PACKS_MAX) {
             toast("Peringatan: spesifikasi resmi menyebut maks ${WaSpec.APP_PACKS_MAX} paket per aplikasi; WhatsApp bisa menolak paket ini.")
         }
-        // File suara dicek aktual (ada + ukuran + durasi terbaca) di
-        // background sebelum intent, supaya suara hilang/rusak ketahuan
-        // di sini dengan nomor stikernya, bukan ditolak WhatsApp diam-diam.
         scope.launch {
+            // Penjaga duplikat: paket lama yang sudah terlanjur berisi
+            // gambar sama persis diperingatkan sebelum intent, dengan
+            // pilihan perbaiki otomatis atau lanjut apa adanya.
+            if (!skipDuplicateCheck) {
+                val summary = withContext(Dispatchers.IO) {
+                    val hashes = resolveStickerHashes(pack, store)
+                    if (applyStickerHashes(pack, hashes)) onPersistOnly()
+                    if (duplicateGroups(hashes).isEmpty()) {
+                        null
+                    } else {
+                        duplicateSummaryText(pack.stickers, hashes)
+                    }
+                }
+                if (summary != null) {
+                    waDuplicate = targetPackage to summary
+                    return@launch
+                }
+            }
+            // File suara dicek aktual (ada + ukuran + durasi terbaca) di
+            // background sebelum intent, supaya suara hilang/rusak ketahuan
+            // di sini dengan nomor stikernya, bukan ditolak WhatsApp diam-diam.
             val soundError = withContext(Dispatchers.IO) {
                 val checks = pack.stickers.map { st ->
                     val soundName = st.soundFileName ?: return@map null
@@ -1477,6 +1766,15 @@ private fun PackDetailScreen(
                 }
             },
         )
+        if (duplicateIds.isNotEmpty()) {
+            Text(
+                "Ada gambar duplikat di paket ini (tanda Duplikat). " +
+                    "WhatsApp hanya menampilkan satu dari gambar yang sama; " +
+                    "hapus salah satu atau perbaiki lewat Tambah ke WhatsApp.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Tok.Danger,
+            )
+        }
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1525,6 +1823,29 @@ private fun PackDetailScreen(
                                 store.stickerFile(pack.id, sticker.fileName),
                                 Modifier.fillMaxSize(),
                             )
+                            if (sticker.id in duplicateIds) {
+                                Box(
+                                    Modifier.align(Alignment.TopStart)
+                                        .padding(Tok.Space4)
+                                        .clip(CircleShape)
+                                        .background(Tok.Surface2)
+                                        .border(
+                                            Tok.BorderWidth, Tok.Danger,
+                                            CircleShape,
+                                        )
+                                        .padding(
+                                            horizontal = Tok.Space8,
+                                            vertical = Tok.Space4,
+                                        ),
+                                ) {
+                                    Text(
+                                        "Duplikat",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Tok.Danger,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
                             if (sticker.soundFileName != null) {
                                 Box(
                                     Modifier.align(Alignment.BottomEnd)
@@ -1573,6 +1894,87 @@ private fun PackDetailScreen(
         )
     }
 
+    fun doDuplicateSticker(sticker: StickerItem, index: Int) {
+        scope.launch {
+            val message = try {
+                withContext(Dispatchers.IO) {
+                    val src = store.stickerFile(
+                        pack.id, sticker.fileName,
+                    )
+                    val id = newId()
+                    val fileName = "$id.webp"
+                    var soundName: String? = null
+                    var soundMissing = false
+                    try {
+                        src.copyTo(
+                            store.stickerFile(pack.id, fileName),
+                            overwrite = true,
+                        )
+                    sticker.soundFileName?.let { sn ->
+                        val ext = sn.substringAfterLast('.')
+                        val nn = "sound_$id.$ext"
+                        val srcSound = store.stickerFile(pack.id, sn)
+                        if (srcSound.exists()) {
+                            srcSound.copyTo(
+                                store.stickerFile(pack.id, nn),
+                                overwrite = true,
+                            )
+                            soundName = nn
+                        } else {
+                            soundMissing = true
+                        }
+                    }
+                    pack.stickers.add(
+                        index + 1,
+                        if (soundName != null) {
+                            sticker.copy(
+                                id = id, fileName = fileName,
+                                soundFileName = soundName,
+                            )
+                        } else {
+                            sticker.copy(
+                                id = id, fileName = fileName,
+                                soundFileName = null,
+                                soundSizeBytes = 0,
+                                soundDurationMs = 0,
+                            )
+                        },
+                    )
+                    } catch (e: Exception) {
+                        // Jangan tinggalkan file yatim
+                        // yang tidak tercatat.
+                        store.stickerFile(pack.id, fileName)
+                            .delete()
+                        listOf("opus", "m4a").forEach { ext ->
+                            store.stickerFile(
+                                pack.id, "sound_$id.$ext",
+                            ).delete()
+                        }
+                        throw e
+                    }
+                    if (soundMissing) {
+                        "Stiker diduplikat tanpa suara: " +
+                            "file suara aslinya hilang."
+                    } else if (soundName != null) {
+                        "Stiker diduplikat beserta suaranya."
+                    } else {
+                        "Stiker diduplikat."
+                    }
+                }
+            } catch (e: Exception) {
+                DebugLog.log(
+                    context, "stiker",
+                    "duplikat gagal " +
+                        "exception=${e.javaClass.simpleName}",
+                )
+                "Duplikat stiker gagal: " +
+                    (e.message ?: "penyimpanan bermasalah")
+            }
+            onChanged()
+            toast(message)
+        }
+    }
+
     menuSticker?.let { sticker ->
         val index = pack.stickers.indexOfFirst { it.id == sticker.id }
         AlertDialog(
@@ -1600,84 +2002,7 @@ private fun PackDetailScreen(
                             if (pack.stickers.size >= WaSpec.PACK_MAX) {
                                 toast("Paket sudah penuh (${WaSpec.PACK_MAX} stiker).")
                             } else {
-                                scope.launch {
-                                    val message = try {
-                                        withContext(Dispatchers.IO) {
-                                            val src = store.stickerFile(
-                                                pack.id, sticker.fileName,
-                                            )
-                                            val id = newId()
-                                            val fileName = "$id.webp"
-                                            var soundName: String? = null
-                                            var soundMissing = false
-                                            try {
-                                                src.copyTo(
-                                                    store.stickerFile(pack.id, fileName),
-                                                    overwrite = true,
-                                                )
-                                            sticker.soundFileName?.let { sn ->
-                                                val ext = sn.substringAfterLast('.')
-                                                val nn = "sound_$id.$ext"
-                                                val srcSound = store.stickerFile(pack.id, sn)
-                                                if (srcSound.exists()) {
-                                                    srcSound.copyTo(
-                                                        store.stickerFile(pack.id, nn),
-                                                        overwrite = true,
-                                                    )
-                                                    soundName = nn
-                                                } else {
-                                                    soundMissing = true
-                                                }
-                                            }
-                                            pack.stickers.add(
-                                                index + 1,
-                                                if (soundName != null) {
-                                                    sticker.copy(
-                                                        id = id, fileName = fileName,
-                                                        soundFileName = soundName,
-                                                    )
-                                                } else {
-                                                    sticker.copy(
-                                                        id = id, fileName = fileName,
-                                                        soundFileName = null,
-                                                        soundSizeBytes = 0,
-                                                        soundDurationMs = 0,
-                                                    )
-                                                },
-                                            )
-                                            } catch (e: Exception) {
-                                                // Jangan tinggalkan file yatim
-                                                // yang tidak tercatat.
-                                                store.stickerFile(pack.id, fileName)
-                                                    .delete()
-                                                listOf("opus", "m4a").forEach { ext ->
-                                                    store.stickerFile(
-                                                        pack.id, "sound_$id.$ext",
-                                                    ).delete()
-                                                }
-                                                throw e
-                                            }
-                                            if (soundMissing) {
-                                                "Stiker diduplikat tanpa suara: " +
-                                                    "file suara aslinya hilang."
-                                            } else if (soundName != null) {
-                                                "Stiker diduplikat beserta suaranya."
-                                            } else {
-                                                "Stiker diduplikat."
-                                            }
-                                        }
-                                    } catch (e: Exception) {
-                                        DebugLog.log(
-                                            context, "stiker",
-                                            "duplikat gagal " +
-                                                "exception=${e.javaClass.simpleName}",
-                                        )
-                                        "Duplikat stiker gagal: " +
-                                            (e.message ?: "penyimpanan bermasalah")
-                                    }
-                                    onChanged()
-                                    toast(message)
-                                }
+                                duplicateStickerWarn = sticker
                             }
                         },
                     )
@@ -1809,6 +2134,142 @@ private fun PackDetailScreen(
                     text = "Tutup",
                     height = Tok.ButtonHeightS,
                     onClick = { menuSticker = null },
+                )
+            },
+            containerColor = Tok.Surface,
+        )
+    }
+
+    duplicateStickerWarn?.let { sticker ->
+        AlertDialog(
+            onDismissRequest = { duplicateStickerWarn = null },
+            shape = RoundedCornerShape(Tok.Radius),
+            title = {
+                Text(
+                    "Gambar ini sudah ada di paket",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Tok.Text,
+                )
+            },
+            text = {
+                Text(
+                    "Duplikat membuat gambar yang sama persis di paket yang " +
+                        "sama. WhatsApp hanya menampilkan satu dari gambar " +
+                        "yang sama, jadi hasil duplikat seolah hilang di " +
+                        "tray" +
+                        (if (sticker.soundFileName != null) {
+                            ", termasuk suaranya yang ikut tersalin"
+                        } else {
+                            ""
+                        }) +
+                        ". Tetap duplikat hanya berguna kalau mau diubah " +
+                        "gambarnya sesudah ini.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Tok.Muted,
+                )
+            },
+            confirmButton = {
+                NeutralButton(
+                    text = "Tetap duplikat",
+                    height = Tok.ButtonHeightS,
+                    onClick = {
+                        duplicateStickerWarn = null
+                        val idx = pack.stickers.indexOfFirst { it.id == sticker.id }
+                        if (idx >= 0) doDuplicateSticker(sticker, idx)
+                    },
+                )
+            },
+            dismissButton = {
+                PrimaryButton(
+                    text = "Batal",
+                    height = Tok.ButtonHeightS,
+                    onClick = { duplicateStickerWarn = null },
+                )
+            },
+            containerColor = Tok.Surface,
+        )
+    }
+
+    waDuplicate?.let { (targetPackage, summary) ->
+        AlertDialog(
+            onDismissRequest = { waDuplicate = null },
+            shape = RoundedCornerShape(Tok.Radius),
+            title = {
+                Text(
+                    "Ada stiker duplikat di paket",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Tok.Text,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(Tok.Gap)) {
+                    Text(
+                        summary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Tok.Muted,
+                    )
+                    Text(
+                        "Perbaiki otomatis membuang duplikatnya dan " +
+                            "mempertahankan yang bersuara; kalau sama-sama " +
+                            "bersuara atau sama-sama tidak, yang lebih baru " +
+                            "dipertahankan. File gambar dan suara yang " +
+                            "dibuang ikut dihapus. Kalau sesudah diperbaiki " +
+                            "paket kurang dari ${WaSpec.PACK_MIN} stiker, " +
+                            "tambah stiker lain dulu sebelum ke WhatsApp.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Tok.Muted,
+                    )
+                    PrimaryButton(
+                        text = "Perbaiki otomatis",
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            waDuplicate = null
+                            scope.launch {
+                                val removed = withContext(Dispatchers.IO) {
+                                    val hashes = resolveStickerHashes(pack, store)
+                                    applyStickerHashes(pack, hashes)
+                                    val removeIdx = duplicateRepairRemoveIndices(
+                                        pack.stickers, hashes,
+                                    )
+                                    val removedItems = removeIdx.map {
+                                        pack.stickers[it]
+                                    }
+                                    removeIdx.forEach { pack.stickers.removeAt(it) }
+                                    removedItems.forEach { item ->
+                                        store.stickerFile(pack.id, item.fileName)
+                                            .delete()
+                                        item.soundFileName?.let {
+                                            store.stickerFile(pack.id, it).delete()
+                                        }
+                                    }
+                                    removedItems.size
+                                }
+                                onChanged()
+                                toast(
+                                    "Duplikat diperbaiki: $removed stiker " +
+                                        "dibuang, yang bersuara/terbaru " +
+                                        "dipertahankan.",
+                                )
+                                startAdd(targetPackage)
+                            }
+                        },
+                    )
+                    NeutralButton(
+                        text = "Lanjut apa adanya",
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            waDuplicate = null
+                            startAdd(targetPackage, skipDuplicateCheck = true)
+                        },
+                    )
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                NeutralButton(
+                    text = "Batal",
+                    height = Tok.ButtonHeightS,
+                    onClick = { waDuplicate = null },
                 )
             },
             containerColor = Tok.Surface,

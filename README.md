@@ -26,6 +26,11 @@ Editor stiker WhatsApp tanpa iklan: buat paket stiker sendiri, edit di canvas
   Dokumen resmi WhatsApp menyebut suara paket butuh WhatsApp 2.26.48.10 ke
   atas dan versi lama mengabaikan suaranya (paket tetap masuk) - tapi stiker
   suara native terbukti bunyi di WA 2.26.46.82, jadi tes langsung di HP kamu.
+- Penjaga duplikat gambar: WhatsApp hanya menampilkan satu stiker dari
+  gambar yang sama persis dalam satu paket, jadi Sstiker mengecek isi
+  file saat simpan dan menawarkan ganti yang lama / tetap keduanya /
+  batal, menandai stiker duplikat di grid, dan menawarkan perbaiki
+  otomatis sebelum tambah ke WhatsApp.
 - Update aplikasi dari GitHub Releases.
 
 ## Catatan
@@ -83,3 +88,15 @@ dinormalisasi, lalu rantai cadangan remux -> transcode -> decode
 timestamp sintesis menangani pts negatif, offset besar, audio
 terlambat, dan pts tidak monoton. HE-AAC ditangani dengan rate/kanal
 keluaran yang benar. Log debug mencatat pre-scan dan tiap tahap.
+
+## v1.3.4
+
+Penjaga duplikat gambar: paket yang berisi dua stiker dengan file WebP
+identik (mis. yang lama tanpa suara + yang baru bersuara) membuat
+WhatsApp hanya menampilkan satu di tray. Sekarang simpan editor
+statis/animasi/video, duplikat stiker, dan import dicek hash gambarnya
+di dalam paket; dialog menawarkan ganti yang lama (posisi dipertahankan,
+suara lama ikut terhapus), tetap simpan keduanya, atau batal. Stiker
+duplikat ditandai di grid, dan Tambah ke WhatsApp menawarkan perbaiki
+otomatis untuk paket lama yang sudah terlanjur duplikat (yang
+bersuara/terbaru dipertahankan).

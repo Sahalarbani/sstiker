@@ -603,6 +603,17 @@ fun AboutScreen(onBack: () -> Unit, toast: (String) -> Unit) {
                 "kualitas dan melewati frame otomatis bila terlalu besar.",
         )
         AboutSection(
+            "Gambar duplikat",
+            "WhatsApp hanya menampilkan satu stiker dari gambar yang sama " +
+                "persis dalam satu paket, jadi stiker satunya seolah hilang " +
+                "di tray (termasuk kalau yang baru bersuara dan yang lama " +
+                "tidak). Sstiker mengecek isi file gambar saat simpan: kalau " +
+                "sudah ada yang sama, kamu bisa ganti yang lama, tetap " +
+                "simpan keduanya, atau batal. Stiker duplikat ditandai " +
+                "tanda Duplikat di grid, dan Tambah ke WhatsApp menawarkan " +
+                "perbaiki otomatis (yang bersuara/terbaru dipertahankan).",
+        )
+        AboutSection(
             "Yang belum ada",
             "Hapus background AI belum ada; itu roadmap berikutnya, bukan " +
                 "setengah jadi. Hapus background memakai tongkat ajaib + " +
