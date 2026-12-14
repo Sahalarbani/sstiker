@@ -63,3 +63,12 @@ Perbaikan audio video: semua kegagalan remux (termasuk AAC mono 22050Hz
 yang sound-nya kosong di v1.3.0) sekarang jatuh ke transcode AAC, csd-0
 AAC disintesis bila hilang, offset pts audio dikoreksi, dan log debug
 audio mencatat tahap + sebab spesifik.
+
+## v1.3.2
+
+Perbaikan audio video putaran kedua: log HP membuktikan seek audio ke
+awal membuat extractor melihat nol sample (csd-0 ada, fallback jalan,
+tetap kosong). Sekarang rentang mulai 0 tidak seek sama sekali, dan
+seek yang menghasilkan nol sample diulangi dengan extractor segar scan
+dari awal, di remux maupun transcode. Log audio mencatat strategi
+seek, indeks track, dan sampleTime pertama.

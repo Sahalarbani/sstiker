@@ -256,6 +256,47 @@ class VideoLogicTest {
     }
 
     @Test
+    fun strategiSeekAudioTanpaSeekDiAwal() {
+        // Log HP user 2026-12-15: seekTo(0, PREVIOUS_SYNC) membuat
+        // sampleTime langsung -1, terlihat=0 di remux dan transcode.
+        assertEquals(
+            AudioSeekStrategy.TANPA_SEEK, initialAudioSeekStrategy(0),
+        )
+        assertEquals(
+            AudioSeekStrategy.TANPA_SEEK, initialAudioSeekStrategy(-5),
+        )
+        assertEquals(AudioSeekStrategy.SEEK, initialAudioSeekStrategy(1))
+        assertEquals(AudioSeekStrategy.SEEK, initialAudioSeekStrategy(2_000))
+        // Sesudah seek nol sample -> scan ulang extractor segar
+        assertTrue(
+            shouldRetryAudioScan(AudioSeekStrategy.SEEK, -1, 0),
+        )
+        assertTrue(
+            shouldRetryAudioScan(AudioSeekStrategy.SEEK, 8_066_000, 0),
+        )
+        // Seek yang menemukan sample tidak diulang
+        assertFalse(
+            shouldRetryAudioScan(AudioSeekStrategy.SEEK, 1_900_000, 12),
+        )
+        // Sudah scan dari awal: mengulang tidak mengubah apa pun
+        assertFalse(
+            shouldRetryAudioScan(AudioSeekStrategy.TANPA_SEEK, -1, 0),
+        )
+        assertFalse(
+            shouldRetryAudioScan(AudioSeekStrategy.SCAN_ULANG, -1, 0),
+        )
+        assertEquals(
+            "tanpa_seek",
+            audioSeekStrategyLogName(AudioSeekStrategy.TANPA_SEEK),
+        )
+        assertEquals("seek", audioSeekStrategyLogName(AudioSeekStrategy.SEEK))
+        assertEquals(
+            "scan_ulang",
+            audioSeekStrategyLogName(AudioSeekStrategy.SCAN_ULANG),
+        )
+    }
+
+    @Test
     fun offsetPtsAudioDanCsdAac22050Mono() {
         // pts normal: sample pertama di start / sebelum start / audio
         // mulai terlambat di dalam rentang -> tidak digeser

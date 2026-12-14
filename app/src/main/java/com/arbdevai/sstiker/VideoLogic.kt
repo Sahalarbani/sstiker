@@ -199,6 +199,42 @@ fun audioAttemptPlans(initial: AudioPlan): List<AudioPlan> =
     }
 
 /**
+ * Strategi memposisikan extractor audio (v1.3.2). Log HP user
+ * 2026-12-15 membuktikan seekTo(0, SEEK_TO_PREVIOUS_SYNC) pada track
+ * audio AAC container itu membuat sampleTime langsung -1 (terlihat=0 di
+ * remux DAN transcode, csd-0 ada, pratinjau berbunyi): seek ke awal
+ * melompat ke EOS. Jadi start 0 tidak seek sama sekali; start > 0 boleh
+ * seek, tetapi bila hasilnya nol sample, ulangi extractor segar scan
+ * dari awal membuang sample sebelum start (rentang maks 10 detik, scan
+ * murah). Jangan mengandalkan SEEK_TO_PREVIOUS_SYNC untuk audio AAC.
+ */
+enum class AudioSeekStrategy { TANPA_SEEK, SEEK, SCAN_ULANG }
+
+/** Strategi awal: start 0 tanpa seek, start > 0 seek. */
+fun initialAudioSeekStrategy(startMs: Long): AudioSeekStrategy =
+    if (startMs <= 0) AudioSeekStrategy.TANPA_SEEK else AudioSeekStrategy.SEEK
+
+/**
+ * Perlu scan ulang tanpa seek? Hanya sesudah percobaan SEEK yang
+ * menghasilkan nol sample terlihat (sampleTime pertama -1 atau tidak
+ * ada sample masuk loop). TANPA_SEEK/SCAN_ULANG sudah scan dari awal,
+ * mengulanginya tidak mengubah apa pun.
+ */
+fun shouldRetryAudioScan(
+    strategy: AudioSeekStrategy,
+    firstPtsUs: Long,
+    seen: Int,
+): Boolean =
+    strategy == AudioSeekStrategy.SEEK && (firstPtsUs < 0 || seen == 0)
+
+/** Nama strategi untuk log debug. */
+fun audioSeekStrategyLogName(strategy: AudioSeekStrategy): String = when (strategy) {
+    AudioSeekStrategy.TANPA_SEEK -> "tanpa_seek"
+    AudioSeekStrategy.SEEK -> "seek"
+    AudioSeekStrategy.SCAN_ULANG -> "scan_ulang"
+}
+
+/**
  * Geseran timestamp audio bila pts sample pertama jauh di luar rentang
  * trim (offset pts container, mis. audio mulai di pts raksasa): pts
  * efektif = pts mentah - geseran, sehingga sample pertama dianggap di

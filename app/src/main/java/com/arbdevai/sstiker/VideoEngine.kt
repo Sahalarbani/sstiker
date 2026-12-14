@@ -101,6 +101,42 @@ object VideoEngine {
     /** Hasil tulis audio: durasi hasil + jumlah sample tertulis (log). */
     private class AudioWriteResult(val durationMs: Long, val written: Int)
 
+    /**
+     * Extractor audio yang sudah diposisikan sesuai strategi seek
+     * (v1.3.2) + bukti posisinya untuk log/diagnosis. Pemanggil pemilik
+     * [extractor] dan wajib release.
+     */
+    private class PositionedAudio(
+        val extractor: MediaExtractor,
+        val internal: ProbeInternal,
+        val strategy: AudioSeekStrategy,
+        val firstPtsUs: Long,
+        val sampleTrackIndex: Int,
+    )
+
+    /** Hasil satu percobaan remux; [result] null = tertulis 0. */
+    private class RemuxAttempt(
+        val result: AudioWriteResult?,
+        val seen: Int,
+        val firstPtsUs: Long,
+        val shiftUs: Long,
+        val trackCount: Int,
+        val audioTrack: Int,
+        val sampleTrackIndex: Int,
+    )
+
+    /** Hasil satu percobaan decode; [pcm] null = PCM kosong. */
+    private class DecodeAttempt(
+        val pcm: MonoPcm?,
+        val fed: Int,
+        val firstPtsUs: Long,
+        val shiftUs: Long,
+        val sampleRate: Int,
+        val trackCount: Int,
+        val audioTrack: Int,
+        val sampleTrackIndex: Int,
+    )
+
     private class ProbeInternal(
         val info: VideoInfo,
         val videoTrack: Int,
@@ -253,6 +289,59 @@ object VideoEngine {
             } ?: 0,
         )
         return ProbeInternal(info, videoTrack, audioTrack, vf, audioFormat)
+    }
+
+    /**
+     * Buka extractor segar, pilih track audio, posisikan sesuai
+     * [strategy] (v1.3.2): SEEK hanya untuk start > 0; TANPA_SEEK dan
+     * SCAN_ULANG membaca dari sample pertama container dan pemanggil
+     * membuang sample pts < start. Log membuktikan posisi hasil:
+     * strategi, trackCount, indeks track audio, sampleTrackIndex, dan
+     * sampleTime pertama mentah. Tanpa nama file.
+     */
+    private fun openAudioExtractor(
+        context: Context,
+        uri: Uri,
+        trim: TrimRange,
+        strategy: AudioSeekStrategy,
+        stage: String,
+    ): PositionedAudio {
+        val extractor = MediaExtractor()
+        try {
+            openExtractor(context, uri, extractor)
+            val internal = probeInternal(context, uri, extractor)
+            if (internal.audioTrack < 0 || internal.audioFormat == null) {
+                fail(
+                    VideoErrorKind.AUDIO_GAGAL,
+                    reason = "${stage}_format_null strategi=" +
+                        audioSeekStrategyLogName(strategy),
+                )
+            }
+            extractor.selectTrack(internal.audioTrack)
+            if (strategy == AudioSeekStrategy.SEEK) {
+                extractor.seekTo(
+                    trim.startMs * 1000,
+                    MediaExtractor.SEEK_TO_PREVIOUS_SYNC,
+                )
+            }
+            val firstPtsUs = extractor.sampleTime
+            val sampleTrackIndex = extractor.sampleTrackIndex
+            DebugLog.log(
+                context, "video",
+                "audio tahap=$stage posisi strategi=" +
+                    "${audioSeekStrategyLogName(strategy)} " +
+                    "trackCount=${extractor.trackCount} " +
+                    "audioTrack=${internal.audioTrack} " +
+                    "sampleTrackIndex=$sampleTrackIndex " +
+                    "firstPtsUs=$firstPtsUs startUs=${trim.startMs * 1000}",
+            )
+            return PositionedAudio(
+                extractor, internal, strategy, firstPtsUs, sampleTrackIndex,
+            )
+        } catch (e: Exception) {
+            extractor.release()
+            throw e
+        }
     }
 
     // ------------------------------------------------------------ frame
@@ -929,7 +1018,10 @@ object VideoEngine {
     }
 
     /**
-     * Remux sample audio rentang trim tanpa re-encode. Timestamp digeser
+     * Remux sample audio rentang trim tanpa re-encode. Strategi seek
+     * v1.3.2: start 0 tanpa seek; start > 0 seek, dan bila terlihat 0
+     * sample ulangi extractor segar scan dari awal (SEEK_TO_PREVIOUS_SYNC
+     * terbukti melompat ke EOS pada track audio user). Timestamp digeser
      * mulai dari 0, sample sebelum start dibuang, berhenti di akhir
      * rentang. Mengembalikan durasi hasil (ms) dari sample terakhir.
      */
@@ -942,15 +1034,58 @@ object VideoEngine {
         onProgress: (Int, Int) -> Unit,
         isCancelled: () -> Boolean,
     ): AudioWriteResult {
-        val extractor = MediaExtractor()
+        var strategy = initialAudioSeekStrategy(trim.startMs)
+        while (true) {
+            if (tmpFile.exists()) tmpFile.delete()
+            val attempt = remuxAudioAttempt(
+                context, uri, trim, plan, tmpFile, strategy,
+                onProgress, isCancelled,
+            )
+            if (attempt.result != null) return attempt.result
+            if (shouldRetryAudioScan(strategy, attempt.firstPtsUs, attempt.seen)) {
+                DebugLog.log(
+                    context, "video",
+                    "audio tahap=remux scan_ulang sebab=terlihat_0 " +
+                        "firstPtsUs=${attempt.firstPtsUs} " +
+                        "trackCount=${attempt.trackCount} " +
+                        "audioTrack=${attempt.audioTrack} " +
+                        "sampleTrackIndex=${attempt.sampleTrackIndex}",
+                )
+                strategy = AudioSeekStrategy.SCAN_ULANG
+                continue
+            }
+            fail(
+                VideoErrorKind.AUDIO_GAGAL,
+                reason = "remux_no_samples terlihat=${attempt.seen} " +
+                    "tertulis=0 strategi=" +
+                    "${audioSeekStrategyLogName(strategy)} " +
+                    "firstPtsUs=${attempt.firstPtsUs} " +
+                    "trackCount=${attempt.trackCount} " +
+                    "audioTrack=${attempt.audioTrack} " +
+                    "sampleTrackIndex=${attempt.sampleTrackIndex} " +
+                    "shiftUs=${attempt.shiftUs}",
+            )
+        }
+    }
+
+    private fun remuxAudioAttempt(
+        context: Context,
+        uri: Uri,
+        trim: TrimRange,
+        plan: AudioPlan,
+        tmpFile: File,
+        strategy: AudioSeekStrategy,
+        onProgress: (Int, Int) -> Unit,
+        isCancelled: () -> Boolean,
+    ): RemuxAttempt {
+        val positioned = openAudioExtractor(context, uri, trim, strategy, "remux")
+        val extractor = positioned.extractor
         var muxer: MediaMuxer? = null
         var muxerStarted = false
         try {
-            openExtractor(context, uri, extractor)
-            val internal = probeInternal(context, uri, extractor)
+            val internal = positioned.internal
             val audioFormat = internal.audioFormat
                 ?: fail(VideoErrorKind.AUDIO_GAGAL, reason = "remux_format_null")
-            extractor.selectTrack(internal.audioTrack)
             val outputFormat = when (plan) {
                 AudioPlan.REMUX_OPUS -> MediaMuxer.OutputFormat.MUXER_OUTPUT_OGG
                 else -> MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
@@ -1011,17 +1146,16 @@ object VideoEngine {
             }
             val buffer = ByteBuffer.allocate(512 * 1024)
             val bufferInfo = MediaCodec.BufferInfo()
-            extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
-            // Offset pts container: sample pertama jauh di luar rentang
-            // trim berarti pts audio digeser konstanta; tanpa koreksi
-            // semua sample terbuang dan tertulis=0 (dugaan akar kasus
-            // AAC user, selain csd-0 hilang).
-            val ptsShiftUs = audioPtsShiftUs(extractor.sampleTime, startUs, endUs)
+            // Posisi extractor sudah diatur openAudioExtractor sesuai
+            // strategi (tanpa seek untuk start 0 / scan ulang). Offset
+            // pts container: sample pertama jauh di luar rentang trim
+            // berarti pts audio digeser konstanta.
+            val ptsShiftUs = audioPtsShiftUs(positioned.firstPtsUs, startUs, endUs)
             if (ptsShiftUs != 0L) {
                 DebugLog.log(
                     context, "video",
                     "audio tahap=remux pts_offset shiftUs=$ptsShiftUs " +
-                        "samplePertamaUs=${extractor.sampleTime}",
+                        "samplePertamaUs=${positioned.firstPtsUs}",
                 )
             }
             var written = 0
@@ -1071,18 +1205,31 @@ object VideoEngine {
                 if (!extractor.advance()) break
             }
             if (written == 0) {
-                fail(
-                    VideoErrorKind.AUDIO_GAGAL,
-                    reason = "remux_no_samples terlihat=$seen " +
-                        "shiftUs=$ptsShiftUs",
+                // Bukan Fail di sini: pemanggil memutuskan scan ulang
+                // (sesudah seek) atau error akhir dengan bukti posisi.
+                return RemuxAttempt(
+                    null, seen, positioned.firstPtsUs, ptsShiftUs,
+                    extractor.trackCount, internal.audioTrack,
+                    positioned.sampleTrackIndex,
                 )
             }
             muxer.stop()
             muxerStarted = false
             onProgress(trim.durationMs.toInt(), trim.durationMs.toInt())
             val tailUs = if (frameDurationUs > 0) frameDurationUs else 0
-            return AudioWriteResult(
-                (lastPtsUs - firstPtsUs + tailUs) / 1000, written,
+            DebugLog.log(
+                context, "video",
+                "audio tahap=remux selesai strategi=" +
+                    "${audioSeekStrategyLogName(strategy)} terlihat=$seen " +
+                    "tertulis=$written firstPtsUs=${positioned.firstPtsUs}",
+            )
+            return RemuxAttempt(
+                AudioWriteResult(
+                    (lastPtsUs - firstPtsUs + tailUs) / 1000, written,
+                ),
+                seen, positioned.firstPtsUs, ptsShiftUs,
+                extractor.trackCount, internal.audioTrack,
+                positioned.sampleTrackIndex,
             )
         } finally {
             if (muxerStarted) {
@@ -1128,6 +1275,12 @@ object VideoEngine {
 
     private class MonoPcm(val samples: ShortArray, val sampleRate: Int)
 
+    /**
+     * Decode audio rentang trim ke PCM mono. Strategi seek sama dengan
+     * remux (v1.3.2): start 0 tanpa seek; start > 0 seek, dan bila nol
+     * sample terumpan/PCM kosong ulangi extractor + decoder segar scan
+     * dari awal membuang sample pts < start.
+     */
     private fun decodeAudioToMonoPcm(
         context: Context,
         uri: Uri,
@@ -1135,11 +1288,52 @@ object VideoEngine {
         onProgress: (Int, Int) -> Unit,
         isCancelled: () -> Boolean,
     ): MonoPcm {
-        val extractor = MediaExtractor()
+        var strategy = initialAudioSeekStrategy(trim.startMs)
+        while (true) {
+            val attempt = decodeAudioAttempt(
+                context, uri, trim, strategy, onProgress, isCancelled,
+            )
+            if (attempt.pcm != null) return attempt.pcm
+            if (shouldRetryAudioScan(strategy, attempt.firstPtsUs, attempt.fed)) {
+                DebugLog.log(
+                    context, "video",
+                    "audio tahap=transcode_decode scan_ulang " +
+                        "sebab=terumpan_0 firstPtsUs=${attempt.firstPtsUs} " +
+                        "trackCount=${attempt.trackCount} " +
+                        "audioTrack=${attempt.audioTrack} " +
+                        "sampleTrackIndex=${attempt.sampleTrackIndex}",
+                )
+                strategy = AudioSeekStrategy.SCAN_ULANG
+                continue
+            }
+            fail(
+                VideoErrorKind.AUDIO_GAGAL,
+                reason = "transcode_no_pcm terumpan=${attempt.fed} " +
+                    "strategi=${audioSeekStrategyLogName(strategy)} " +
+                    "firstPtsUs=${attempt.firstPtsUs} " +
+                    "trackCount=${attempt.trackCount} " +
+                    "audioTrack=${attempt.audioTrack} " +
+                    "sampleTrackIndex=${attempt.sampleTrackIndex} " +
+                    "sr=${attempt.sampleRate} shiftUs=${attempt.shiftUs}",
+            )
+        }
+    }
+
+    private fun decodeAudioAttempt(
+        context: Context,
+        uri: Uri,
+        trim: TrimRange,
+        strategy: AudioSeekStrategy,
+        onProgress: (Int, Int) -> Unit,
+        isCancelled: () -> Boolean,
+    ): DecodeAttempt {
+        val positioned = openAudioExtractor(
+            context, uri, trim, strategy, "transcode_decode",
+        )
+        val extractor = positioned.extractor
         var codec: MediaCodec? = null
         try {
-            openExtractor(context, uri, extractor)
-            val internal = probeInternal(context, uri, extractor)
+            val internal = positioned.internal
             val audioFormat = internal.audioFormat
                 ?: fail(
                     VideoErrorKind.AUDIO_GAGAL,
@@ -1147,7 +1341,6 @@ object VideoEngine {
                 )
             val mime = internal.info.audioMime
                 ?: fail(VideoErrorKind.AUDIO_GAGAL, reason = "transcode_mime_null")
-            extractor.selectTrack(internal.audioTrack)
 
             val decoder = try {
                 MediaCodec.createDecoderByType(mime)
@@ -1209,17 +1402,20 @@ object VideoEngine {
 
             val startUs = trim.startMs * 1000
             val endUs = trim.endMs * 1000
-            extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
-            // Koreksi offset pts yang sama dengan remux: tanpa ini
-            // transcode juga langsung EOS dan PCM kosong.
-            val ptsShiftUs = audioPtsShiftUs(extractor.sampleTime, startUs, endUs)
+            // Posisi extractor sudah diatur openAudioExtractor sesuai
+            // strategi (tanpa seek untuk start 0 / scan ulang), jadi
+            // seek yang terbukti melompat ke EOS tidak dipakai di sini.
+            // Koreksi offset pts yang sama dengan remux.
+            val ptsShiftUs = audioPtsShiftUs(positioned.firstPtsUs, startUs, endUs)
             if (ptsShiftUs != 0L) {
                 DebugLog.log(
                     context, "video",
                     "audio tahap=transcode_decode pts_offset " +
-                        "shiftUs=$ptsShiftUs samplePertamaUs=${extractor.sampleTime}",
+                        "shiftUs=$ptsShiftUs " +
+                        "samplePertamaUs=${positioned.firstPtsUs}",
                 )
             }
+            var fed = 0
             var sampleRate = internal.info.audioSampleRate
             var channels = internal.info.audioChannels.coerceAtLeast(1)
             var pcmEncoding = android.media.AudioFormat.ENCODING_PCM_16BIT
@@ -1264,6 +1460,7 @@ object VideoEngine {
                                 decoder.queueInputBuffer(
                                     inputIndex, 0, size, ptsUs, 0,
                                 )
+                                fed++
                                 extractor.advance()
                             }
                         }
@@ -1321,10 +1518,12 @@ object VideoEngine {
                 }
             }
             if (totalFrames == 0L || sampleRate <= 0) {
-                fail(
-                    VideoErrorKind.AUDIO_GAGAL,
-                    reason = "transcode_no_pcm sr=$sampleRate " +
-                        "shiftUs=$ptsShiftUs",
+                // Bukan Fail di sini: pemanggil memutuskan scan ulang
+                // (sesudah seek) atau error akhir dengan bukti posisi.
+                return DecodeAttempt(
+                    null, fed, positioned.firstPtsUs, ptsShiftUs,
+                    sampleRate, extractor.trackCount, internal.audioTrack,
+                    positioned.sampleTrackIndex,
                 )
             }
             val samples = ShortArray(totalFrames.toInt())
@@ -1333,7 +1532,18 @@ object VideoEngine {
                 chunk.copyInto(samples, offset)
                 offset += chunk.size
             }
-            return MonoPcm(samples, sampleRate)
+            DebugLog.log(
+                context, "video",
+                "audio tahap=transcode_decode selesai strategi=" +
+                    "${audioSeekStrategyLogName(strategy)} terumpan=$fed " +
+                    "framePcm=$totalFrames " +
+                    "firstPtsUs=${positioned.firstPtsUs}",
+            )
+            return DecodeAttempt(
+                MonoPcm(samples, sampleRate), fed, positioned.firstPtsUs,
+                ptsShiftUs, sampleRate, extractor.trackCount,
+                internal.audioTrack, positioned.sampleTrackIndex,
+            )
         } finally {
             releaseCodec(codec)
             extractor.release()

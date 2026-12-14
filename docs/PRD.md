@@ -114,3 +114,13 @@ panjang.
    spesifik. Batas paket pihak ketiga tetap 500KB/10 detik/1MB walau
    stiker audio native WA tersimpan user melebihinya. Rilis v1.3.1
    versionCode 8.
+
+8. v1.3.2 perbaikan seek audio video (2026-12-15): log HP user video yang
+   sama membuktikan csd-0 ada dan fallback transcode jalan, tetapi
+   extractor melihat nol sample di remux dan transcode sesudah
+   seekTo(0, SEEK_TO_PREVIOUS_SYNC) (sampleTime langsung -1). Strategi
+   baru: start 0 tanpa seek; start > 0 seek, bila nol sample ulangi
+   extractor segar scan dari awal membuang sample pts < start, di remux
+   dan transcode. Log posisi audio: strategi, trackCount, audioTrack,
+   sampleTrackIndex, firstPtsUs mentah, terlihat/tertulis. Rilis v1.3.2
+   versionCode 9.
