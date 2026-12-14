@@ -136,7 +136,7 @@ object VideoEngine {
             if (file != null) {
                 retriever.setDataSource(file.absolutePath)
             } else if (uri != null) {
-                source.openRetriever(context, retriever)
+                retriever.setDataSource(context, uri)
             }
         }
     }
@@ -238,7 +238,7 @@ object VideoEngine {
         if (width <= 0 || height <= 0 || rotation < 0 || durationMs <= 0) {
             val retriever = MediaMetadataRetriever()
             try {
-                retriever.setDataSource(context, uri)
+                source.openRetriever(context, retriever)
                 if (width <= 0) {
                     width = retriever.extractMetadata(
                         MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH,
