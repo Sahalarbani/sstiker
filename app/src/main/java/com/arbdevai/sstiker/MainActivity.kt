@@ -1,6 +1,7 @@
 package com.arbdevai.sstiker
 
 import android.app.Activity
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
@@ -31,6 +32,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -47,6 +49,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -92,8 +95,11 @@ private sealed interface Screen {
     data class PackDetail(val packId: String) : Screen
     data class Editor(val packId: String, val stickerId: String?) : Screen
     data class AnimEditor(val packId: String, val stickerId: String?) : Screen
+    data class VideoPrep(val packId: String, val uri: Uri, val createNewPack: Boolean) : Screen
     data object About : Screen
 }
+
+private data class AnimSaveOutcome(val ok: Boolean, val message: String)
 
 @Composable
 fun AppRoot() {
@@ -103,8 +109,22 @@ fun AppRoot() {
     var screen by remember { mutableStateOf<Screen>(Screen.PackList) }
     var editorBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var editorSource by remember { mutableStateOf<AnimSource?>(null) }
+    // Suara asli video hasil ekstraksi, belum menempel ke stiker. File
+    // staging di cache; ditempel atomik saat editor Simpan, dibuang bila
+    // user keluar editor tanpa simpan.
+    var pendingSound by remember { mutableStateOf<PendingVideoSound?>(null) }
+    var animSaving by remember { mutableStateOf(false) }
     var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
     LaunchedEffect(Unit) {
+        // Staging suara video hanya hidup di memori; sisa dari proses yang
+        // mati di tengah jalan dibersihkan supaya tidak jadi file yatim.
+        withContext(Dispatchers.IO) {
+            try {
+                File(context.cacheDir, "video_audio").listFiles()?.forEach { it.delete() }
+            } catch (e: Exception) {
+                // Cache memang boleh dibersihkan sistem kapan saja.
+            }
+        }
         availableUpdate = withContext(Dispatchers.IO) {
             try { Updater.checkLatest(BuildConfig.VERSION_NAME) }
             catch (e: Exception) { null }
@@ -114,6 +134,10 @@ fun AppRoot() {
     val scope = rememberCoroutineScope()
 
     fun toast(msg: String) { scope.launch { snackbar.showSnackbar(msg) } }
+    fun clearPendingSound() {
+        pendingSound?.file?.delete()
+        pendingSound = null
+    }
     fun persist() {
         if (!store.save(packs)) toast("Gagal menyimpan data paket ke penyimpanan HP.")
     }
@@ -201,7 +225,14 @@ fun AppRoot() {
                                         }
                                     }
                                     newPack.stickers.add(
-                                        st.copy(id = nid, fileName = nf, soundFileName = soundName)
+                                        if (soundName != null) {
+                                            st.copy(id = nid, fileName = nf, soundFileName = soundName)
+                                        } else {
+                                            st.copy(
+                                                id = nid, fileName = nf, soundFileName = null,
+                                                soundSizeBytes = 0, soundDurationMs = 0,
+                                            )
+                                        }
                                     )
                                 }
                                 newPack
@@ -234,10 +265,12 @@ fun AppRoot() {
                             },
                             onChanged = { refreshTray(pack) },
                             onNewSticker = { bmp ->
+                                clearPendingSound()
                                 editorBitmap = bmp
                                 screen = Screen.Editor(pack.id, null)
                             },
                             onAnimatedSticker = { source, createNewPack ->
+                                clearPendingSound()
                                 editorSource = source
                                 if (createNewPack) {
                                     val animPack = StickerPack(
@@ -255,6 +288,9 @@ fun AppRoot() {
                                     screen = Screen.AnimEditor(pack.id, null)
                                 }
                             },
+                            onVideoSticker = { uri, createNewPack ->
+                                screen = Screen.VideoPrep(pack.id, uri, createNewPack)
+                            },
                             onEditSticker = { sticker ->
                                 scope.launch {
                                     if (pack.animated || sticker.animated) {
@@ -266,6 +302,7 @@ fun AppRoot() {
                                         if (source == null) {
                                             toast("File stiker animasi tidak bisa dibaca.")
                                         } else {
+                                            clearPendingSound()
                                             editorSource = source
                                             screen = Screen.AnimEditor(pack.id, sticker.id)
                                         }
@@ -341,74 +378,306 @@ fun AppRoot() {
                         )
                     }
                 }
+                is Screen.VideoPrep -> {
+                    val pack = packs.firstOrNull { it.id == s.packId }
+                    if (pack == null) {
+                        screen = Screen.PackList
+                    } else {
+                        VideoPrepScreen(
+                            uri = s.uri,
+                            onBack = { screen = Screen.PackDetail(pack.id) },
+                            onReady = { source, pending, note ->
+                                clearPendingSound()
+                                editorSource = source
+                                pendingSound = pending
+                                val target = if (s.createNewPack) {
+                                    val animPack = StickerPack(
+                                        id = newId(),
+                                        name = (pack.name + " Animasi").take(WaSpec.NAME_MAX),
+                                        publisher = pack.publisher,
+                                        animated = true,
+                                    )
+                                    packs.add(0, animPack)
+                                    store.packDir(animPack.id).mkdirs()
+                                    persist()
+                                    toast("Paket animasi baru: \"${animPack.name}\".")
+                                    animPack
+                                } else {
+                                    pack
+                                }
+                                note?.let { toast(it) }
+                                screen = Screen.AnimEditor(target.id, null)
+                            },
+                            toast = ::toast,
+                        )
+                    }
+                }
                 is Screen.AnimEditor -> {
                     val pack = packs.firstOrNull { it.id == s.packId }
                     val source = editorSource
                     if (pack == null || source == null) {
                         screen = Screen.PackList
                     } else {
-                        BackHandler { screen = Screen.PackDetail(pack.id) }
+                        val existing = pack.stickers.firstOrNull { it.id == s.stickerId }
+                        val pending = pendingSound
+                        val soundFile = pending?.file
+                            ?: existing?.soundFileName?.let {
+                                store.stickerFile(pack.id, it)
+                            }
+                        val soundLabel = when {
+                            pending != null ->
+                                "Suara asli video · " +
+                                    "%.1f".format(pending.info.durationMs / 1000f)
+                                        .replace('.', ',') +
+                                    " dtk · ${formatBytes(pending.info.sizeBytes)}" +
+                                    " · ikut putar/jeda"
+                            existing?.soundFileName != null ->
+                                "Suara stiker terpasang · " +
+                                    formatBytes(existing.soundSizeBytes) +
+                                    " · ikut putar/jeda"
+                            else -> null
+                        }
+                        fun leaveEditor() {
+                            if (animSaving) {
+                                toast("Sedang menyimpan, tunggu sebentar.")
+                                return
+                            }
+                            clearPendingSound()
+                            screen = Screen.PackDetail(pack.id)
+                        }
+                        BackHandler { leaveEditor() }
                         AnimEditorScreen(
                             source = source,
-                            title = if (s.stickerId == null) "Stiker animasi baru" else "Edit stiker animasi",
+                            title = if (s.stickerId == null) {
+                                "Stiker animasi baru"
+                            } else {
+                                "Edit stiker animasi"
+                            },
                             toast = ::toast,
-                            onBack = { screen = Screen.PackDetail(pack.id) },
+                            onBack = { leaveEditor() },
+                            soundFile = soundFile,
+                            soundLabel = soundLabel,
+                            lockTrimSpeed = source.format == "video",
                             onSave = { result ->
+                                if (animSaving) return@AnimEditorScreen
+                                animSaving = true
                                 scope.launch {
-                                    try {
-                                        withContext(Dispatchers.IO) {
-                                            val dir = store.packDir(pack.id).apply { mkdirs() }
-                                            if (s.stickerId == null) {
-                                                val id = newId()
-                                                val fileName = "$id.webp"
-                                                File(dir, fileName).writeBytes(result.bytes)
-                                                pack.stickers.add(
-                                                    StickerItem(
-                                                        id, fileName,
-                                                        result.bytes.size.toLong(),
-                                                        animated = true,
-                                                        frameCount = result.frameCount,
-                                                        durationMs = result.durationMs,
-                                                    )
-                                                )
-                                            } else {
-                                                val idx = pack.stickers.indexOfFirst { st ->
-                                                    st.id == s.stickerId
-                                                }
-                                                if (idx >= 0) {
-                                                    val old = pack.stickers[idx]
-                                                    File(dir, old.fileName)
-                                                        .writeBytes(result.bytes)
-                                                    pack.stickers[idx] = old.copy(
-                                                        sizeBytes = result.bytes.size.toLong(),
-                                                        animated = true,
-                                                        frameCount = result.frameCount,
-                                                        durationMs = result.durationMs,
-                                                    )
-                                                }
+                                    // Simpan atomik: webp + suara ditulis ke
+                                    // file tmp, divalidasi, baru di-rename ke
+                                    // nama final + metadata disimpan. Gagal di
+                                    // tengah: metadata dan file lama dipulihkan
+                                    // dari backup, tidak ada stiker setengah
+                                    // jadi / suara yatim yang tercatat, dan
+                                    // editor tetap terbuka untuk coba lagi.
+                                    val outcome = withContext(Dispatchers.IO) {
+                                        val prevStickers = pack.stickers.toList()
+                                        val prevAnimated = pack.animated
+                                        val stickerId = s.stickerId ?: newId()
+                                        val dir = store.packDir(pack.id)
+                                            .apply { mkdirs() }
+                                        val oldItem = pack.stickers
+                                            .firstOrNull { it.id == stickerId }
+                                        val finalWebp = File(
+                                            dir, oldItem?.fileName ?: "$stickerId.webp",
+                                        )
+                                        val webpTmp = File(dir, "$stickerId.webp.tmp")
+                                        val soundFinal = pending?.let {
+                                            File(
+                                                dir,
+                                                "sound_$stickerId.${it.info.extension}",
+                                            )
+                                        }
+                                        val soundTmp = pending?.let {
+                                            File(
+                                                dir,
+                                                "sound_$stickerId.tmp.${it.info.extension}",
+                                            )
+                                        }
+                                        val backups = mutableListOf<Pair<File, File>>()
+                                        fun backup(file: File) {
+                                            if (file.exists() &&
+                                                backups.none { it.first == file }
+                                            ) {
+                                                val bak = File(dir, file.name + ".bak")
+                                                file.copyTo(bak, overwrite = true)
+                                                backups.add(file to bak)
                                             }
                                         }
-                                    } catch (e: Exception) {
-                                        DebugLog.log(
-                                            context, "simpan",
-                                            "animasi gagal exception=${e.javaClass.simpleName}",
-                                        )
-                                        toast(
-                                            "Stiker animasi gagal disimpan: " +
-                                                "${e.message ?: "penyimpanan bermasalah"}. " +
-                                                "Hasil edit masih di editor, coba Simpan lagi."
-                                        )
-                                        return@launch
+                                        fun move(tmp: File, dest: File) {
+                                            if (dest.exists()) dest.delete()
+                                            if (!tmp.renameTo(dest)) {
+                                                tmp.copyTo(dest, overwrite = true)
+                                                tmp.delete()
+                                            }
+                                        }
+                                        try {
+                                            webpTmp.writeBytes(result.bytes)
+                                            if (webpTmp.length() !=
+                                                result.bytes.size.toLong()
+                                            ) {
+                                                throw IllegalStateException(
+                                                    "file stiker tidak tertulis utuh",
+                                                )
+                                            }
+                                            var probed: SoundInfo? = null
+                                            if (pending != null && soundTmp != null) {
+                                                pending.file.copyTo(
+                                                    soundTmp, overwrite = true,
+                                                )
+                                                probed = SoundOps.probeFile(soundTmp)
+                                                    ?: throw IllegalStateException(
+                                                        "suara hasil ekstraksi tidak " +
+                                                            "valid (maks 1 MB / 10 detik)",
+                                                    )
+                                            }
+                                            backup(finalWebp)
+                                            if (pending != null) {
+                                                soundFinal?.let { backup(it) }
+                                                listOf("opus", "m4a").forEach { ext ->
+                                                    backup(
+                                                        File(
+                                                            dir,
+                                                            "sound_$stickerId.$ext",
+                                                        ),
+                                                    )
+                                                }
+                                                oldItem?.soundFileName?.let {
+                                                    backup(File(dir, it))
+                                                }
+                                            }
+                                            move(webpTmp, finalWebp)
+                                            if (pending != null && soundTmp != null &&
+                                                soundFinal != null
+                                            ) {
+                                                move(soundTmp, soundFinal)
+                                                listOf("opus", "m4a").forEach { ext ->
+                                                    val f = File(
+                                                        dir, "sound_$stickerId.$ext",
+                                                    )
+                                                    if (f.name != soundFinal.name) {
+                                                        f.delete()
+                                                    }
+                                                }
+                                                oldItem?.soundFileName?.let {
+                                                    if (it != soundFinal.name) {
+                                                        File(dir, it).delete()
+                                                    }
+                                                }
+                                            }
+                                            val item = StickerItem(
+                                                id = stickerId,
+                                                fileName = finalWebp.name,
+                                                sizeBytes = result.bytes.size.toLong(),
+                                                emojis = oldItem?.emojis ?: emptyList(),
+                                                soundFileName = if (pending != null) {
+                                                    soundFinal?.name
+                                                } else {
+                                                    oldItem?.soundFileName
+                                                },
+                                                soundSizeBytes = if (pending != null) {
+                                                    probed?.sizeBytes ?: 0
+                                                } else {
+                                                    oldItem?.soundSizeBytes ?: 0
+                                                },
+                                                soundDurationMs = if (pending != null) {
+                                                    probed?.durationMs ?: 0
+                                                } else {
+                                                    oldItem?.soundDurationMs ?: 0
+                                                },
+                                                animated = true,
+                                                frameCount = result.frameCount,
+                                                durationMs = result.durationMs,
+                                            )
+                                            val idx = pack.stickers.indexOfFirst { st ->
+                                                st.id == stickerId
+                                            }
+                                            if (idx >= 0) {
+                                                pack.stickers[idx] = item
+                                            } else {
+                                                pack.stickers.add(item)
+                                            }
+                                            pack.animated = true
+                                            if (!store.save(packs)) {
+                                                throw IllegalStateException(
+                                                    "data paket gagal ditulis",
+                                                )
+                                            }
+                                            backups.forEach { it.second.delete() }
+                                            pending?.file?.delete()
+                                            val detik = "%.1f"
+                                                .format(result.durationMs / 1000f)
+                                                .replace('.', ',')
+                                            AnimSaveOutcome(
+                                                true,
+                                                if (pending != null) {
+                                                    "Stiker animasi + suara asli " +
+                                                        "tersimpan: " +
+                                                        formatBytes(
+                                                            result.bytes.size.toLong(),
+                                                        ) +
+                                                        ", ${result.frameCount} frame, " +
+                                                        "$detik detik."
+                                                } else {
+                                                    "Stiker animasi tersimpan: " +
+                                                        formatBytes(
+                                                            result.bytes.size.toLong(),
+                                                        ) +
+                                                        ", ${result.frameCount} frame, " +
+                                                        "$detik detik."
+                                                },
+                                            )
+                                        } catch (e: Exception) {
+                                            DebugLog.log(
+                                                context, "simpan",
+                                                "animasi gagal " +
+                                                    "exception=${e.javaClass.simpleName}",
+                                            )
+                                            pack.stickers.clear()
+                                            pack.stickers.addAll(prevStickers)
+                                            pack.animated = prevAnimated
+                                            try {
+                                                if (oldItem == null) {
+                                                    finalWebp.delete()
+                                                    soundFinal?.delete()
+                                                    listOf("opus", "m4a").forEach { ext ->
+                                                        File(
+                                                            dir,
+                                                            "sound_$stickerId.$ext",
+                                                        ).delete()
+                                                    }
+                                                }
+                                                backups.forEach { (orig, bak) ->
+                                                    if (bak.exists()) {
+                                                        bak.copyTo(
+                                                            orig, overwrite = true,
+                                                        )
+                                                        bak.delete()
+                                                    }
+                                                }
+                                                webpTmp.delete()
+                                                soundTmp?.delete()
+                                            } catch (ignored: Exception) {
+                                                // Rollback terbaik yang bisa; log
+                                                // di atas jadi bahan diagnosis.
+                                            }
+                                            AnimSaveOutcome(
+                                                false,
+                                                "Stiker animasi gagal disimpan: " +
+                                                    "${e.message ?: "penyimpanan bermasalah"}. " +
+                                                    "Hasil edit dan suara tetap di " +
+                                                    "editor, coba Simpan lagi.",
+                                            )
+                                        }
                                     }
-                                    pack.animated = true
-                                    refreshTray(pack)
-                                    toast(
-                                        "Stiker animasi tersimpan: " +
-                                            "${formatBytes(result.bytes.size.toLong())}, " +
-                                            "${result.frameCount} frame, " +
-                                            "${"%.1f".format(result.durationMs / 1000f)} detik."
-                                    )
-                                    screen = Screen.PackDetail(pack.id)
+                                    animSaving = false
+                                    if (outcome.ok) {
+                                        pendingSound = null
+                                        refreshTray(pack)
+                                        toast(outcome.message)
+                                        screen = Screen.PackDetail(pack.id)
+                                    } else {
+                                        toast(outcome.message)
+                                    }
                                 }
                             },
                         )
@@ -523,7 +792,7 @@ private fun PackListScreen(
                     )
                     Spacer(Modifier.height(Tok.Space4))
                     Text(
-                        "Buat paket pertama, lalu tambah gambar atau GIF jadi stiker.",
+                        "Buat paket pertama, lalu tambah gambar, GIF, atau video jadi stiker.",
                         style = MaterialTheme.typography.bodySmall,
                         color = Tok.Muted,
                     )
@@ -843,6 +1112,7 @@ private fun PackDetailScreen(
     onChanged: () -> Unit,
     onNewSticker: (Bitmap) -> Unit,
     onAnimatedSticker: (AnimSource, Boolean) -> Unit,
+    onVideoSticker: (Uri, Boolean) -> Unit,
     onEditSticker: (StickerItem) -> Unit,
     toast: (String) -> Unit,
 ) {
@@ -854,6 +1124,7 @@ private fun PackDetailScreen(
     var soundSticker by remember { mutableStateOf<StickerItem?>(null) }
     var showTrayPicker by remember { mutableStateOf(false) }
     var pendingAnimated by remember { mutableStateOf<AnimSource?>(null) }
+    var pendingVideoUri by remember { mutableStateOf<Uri?>(null) }
     var pendingStatic by remember { mutableStateOf<Bitmap?>(null) }
     var waStatus by remember(pack.id, pack.imageDataVersion) { mutableStateOf<String?>(null) }
     var waLoaded by remember(pack.id, pack.imageDataVersion) { mutableStateOf(false) }
@@ -886,11 +1157,17 @@ private fun PackDetailScreen(
             when (result) {
                 is ImportResult.Failure -> toast(result.message)
                 is ImportResult.Animated -> when {
+                    pack.animated && pack.stickers.size >= WaSpec.PACK_MAX ->
+                        toast("Paket sudah penuh (${WaSpec.PACK_MAX} stiker, batas WhatsApp).")
                     pack.animated || pack.stickers.isEmpty() ->
                         onAnimatedSticker(result.source, false)
                     else -> pendingAnimated = result.source
                 }
                 is ImportResult.Static -> {
+                    if (pack.stickers.size >= WaSpec.PACK_MAX) {
+                        toast("Paket sudah penuh (${WaSpec.PACK_MAX} stiker, batas WhatsApp).")
+                        return@launch
+                    }
                     val fitted = withContext(Dispatchers.IO) {
                         ImageOps.fitToSticker(result.bitmap)
                     }
@@ -904,13 +1181,55 @@ private fun PackDetailScreen(
         }
     }
 
+    fun handleVideoUri(uri: Uri) {
+        if (pack.animated && pack.stickers.size >= WaSpec.PACK_MAX) {
+            toast("Paket sudah penuh (${WaSpec.PACK_MAX} stiker, batas WhatsApp).")
+            return
+        }
+        // OpenDocument bisa memberi izin persisten; Photo Picker tidak, tapi
+        // prosesnya satu sesi picker ini juga (probe/frame/audio membuka
+        // Uri berulang selama layar persiapan + ekstraksi).
+        try {
+            context.contentResolver.takePersistableUriPermission(
+                uri, Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            )
+        } catch (e: Exception) {
+            // Picker tidak menawarkan izin persisten; sesi ini cukup.
+        }
+        if (pack.animated || pack.stickers.isEmpty()) {
+            onVideoSticker(uri, false)
+        } else {
+            pendingVideoUri = uri
+        }
+    }
+
     val photoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? -> if (uri != null) handleImport(uri) }
 
+    val videoPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? -> if (uri != null) handleVideoUri(uri) }
+
     val filePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? -> if (uri != null) handleImport(uri) }
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val mime = try {
+                context.contentResolver.getType(uri)
+            } catch (e: Exception) {
+                null
+            }
+            val name = SoundOps.displayName(context, uri).lowercase()
+            val videoExt = listOf(".mp4", ".mov", ".mkv", ".webm", ".3gp", ".m4v")
+                .any { name.endsWith(it) }
+            if (mime?.startsWith("video/") == true || (mime == null && videoExt)) {
+                handleVideoUri(uri)
+            } else {
+                handleImport(uri)
+            }
+        }
+    }
 
     val trayPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
@@ -981,10 +1300,35 @@ private fun PackDetailScreen(
         if (packCount > WaSpec.APP_PACKS_MAX) {
             toast("Peringatan: spesifikasi resmi menyebut maks ${WaSpec.APP_PACKS_MAX} paket per aplikasi; WhatsApp bisa menolak paket ini.")
         }
-        try {
-            addToWa.launch(WaHelper.addPackIntent(pack, targetPackage))
-        } catch (e: Exception) {
-            toast("WhatsApp tidak ditemukan di HP ini.")
+        // File suara dicek aktual (ada + ukuran + durasi terbaca) di
+        // background sebelum intent, supaya suara hilang/rusak ketahuan
+        // di sini dengan nomor stikernya, bukan ditolak WhatsApp diam-diam.
+        scope.launch {
+            val soundError = withContext(Dispatchers.IO) {
+                val checks = pack.stickers.map { st ->
+                    val soundName = st.soundFileName ?: return@map null
+                    val f = store.stickerFile(pack.id, soundName)
+                    if (!f.exists()) {
+                        SoundFileCheck(exists = false, sizeBytes = 0, durationMs = 0)
+                    } else {
+                        SoundFileCheck(
+                            exists = true,
+                            sizeBytes = f.length(),
+                            durationMs = SoundOps.probeDurationMs(f),
+                        )
+                    }
+                }
+                validatePackSounds(pack, checks)
+            }
+            if (soundError != null) {
+                toast(soundError)
+                return@launch
+            }
+            try {
+                addToWa.launch(WaHelper.addPackIntent(pack, targetPackage))
+            } catch (e: Exception) {
+                toast("WhatsApp tidak ditemukan di HP ini.")
+            }
         }
     }
 
@@ -1087,7 +1431,7 @@ private fun PackDetailScreen(
                 icon = Icons.Filled.PhotoLibrary,
                 modifier = Modifier.weight(1f),
                 onClick = {
-                    if (pack.stickers.size >= WaSpec.PACK_MAX) {
+                    if (pack.animated && pack.stickers.size >= WaSpec.PACK_MAX) {
                         toast("Paket sudah penuh (${WaSpec.PACK_MAX} stiker, batas WhatsApp).")
                     } else {
                         photoPicker.launch(
@@ -1099,18 +1443,39 @@ private fun PackDetailScreen(
                 },
             )
             NeutralButton(
-                text = "Pilih file",
-                icon = Icons.Filled.FolderOpen,
+                text = "Video",
+                icon = Icons.Filled.Videocam,
                 modifier = Modifier.weight(1f),
                 onClick = {
-                    if (pack.stickers.size >= WaSpec.PACK_MAX) {
+                    if (pack.stickers.size >= WaSpec.PACK_MAX &&
+                        (pack.animated || pack.stickers.isEmpty())
+                    ) {
                         toast("Paket sudah penuh (${WaSpec.PACK_MAX} stiker, batas WhatsApp).")
                     } else {
-                        filePicker.launch(arrayOf("image/*"))
+                        videoPicker.launch(
+                            PickVisualMediaRequest(
+                                ActivityResultContracts.PickVisualMedia.VideoOnly
+                            )
+                        )
                     }
                 },
             )
         }
+        NeutralButton(
+            text = "Pilih file gambar/video",
+            icon = Icons.Filled.FolderOpen,
+            height = Tok.ButtonHeightS,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = {
+                if (pack.stickers.size >= WaSpec.PACK_MAX &&
+                    (pack.animated || pack.stickers.isEmpty())
+                ) {
+                    toast("Paket sudah penuh (${WaSpec.PACK_MAX} stiker, batas WhatsApp).")
+                } else {
+                    filePicker.launch(arrayOf("image/*", "video/*"))
+                }
+            },
+        )
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1136,7 +1501,7 @@ private fun PackDetailScreen(
                 )
                 Spacer(Modifier.height(Tok.Space4))
                 Text(
-                    "Ketuk Gambar/GIF untuk tambah stiker pertama.",
+                    "Ketuk Gambar/GIF atau Video untuk tambah stiker pertama.",
                     style = MaterialTheme.typography.bodySmall,
                     color = Tok.Muted,
                 )
@@ -1159,6 +1524,27 @@ private fun PackDetailScreen(
                                 store.stickerFile(pack.id, sticker.fileName),
                                 Modifier.fillMaxSize(),
                             )
+                            if (sticker.soundFileName != null) {
+                                Box(
+                                    Modifier.align(Alignment.BottomEnd)
+                                        .padding(Tok.Space4)
+                                        .size(Tok.ChipHeight)
+                                        .clip(CircleShape)
+                                        .background(Tok.Surface2)
+                                        .border(
+                                            Tok.BorderWidth, Tok.Border,
+                                            CircleShape,
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        Icons.Filled.VolumeUp,
+                                        contentDescription = "Ada suara",
+                                        tint = Tok.Text,
+                                        modifier = Modifier.size(Tok.IconS),
+                                    )
+                                }
+                            }
                         }
                         Text(
                             stickerMeta(sticker),
@@ -1214,15 +1600,82 @@ private fun PackDetailScreen(
                                 toast("Paket sudah penuh (${WaSpec.PACK_MAX} stiker).")
                             } else {
                                 scope.launch {
-                                    withContext(Dispatchers.IO) {
-                                        val src = store.stickerFile(pack.id, sticker.fileName)
-                                        val id = newId()
-                                        val fileName = "$id.webp"
-                                        src.copyTo(store.stickerFile(pack.id, fileName), overwrite = true)
-                                        pack.stickers.add(index + 1, sticker.copy(id = id, fileName = fileName, soundFileName = null, soundSizeBytes = 0, soundDurationMs = 0))
+                                    val message = try {
+                                        withContext(Dispatchers.IO) {
+                                            val src = store.stickerFile(
+                                                pack.id, sticker.fileName,
+                                            )
+                                            val id = newId()
+                                            val fileName = "$id.webp"
+                                            var soundName: String? = null
+                                            var soundMissing = false
+                                            try {
+                                                src.copyTo(
+                                                    store.stickerFile(pack.id, fileName),
+                                                    overwrite = true,
+                                                )
+                                            sticker.soundFileName?.let { sn ->
+                                                val ext = sn.substringAfterLast('.')
+                                                val nn = "sound_$id.$ext"
+                                                val srcSound = store.stickerFile(pack.id, sn)
+                                                if (srcSound.exists()) {
+                                                    srcSound.copyTo(
+                                                        store.stickerFile(pack.id, nn),
+                                                        overwrite = true,
+                                                    )
+                                                    soundName = nn
+                                                } else {
+                                                    soundMissing = true
+                                                }
+                                            }
+                                            pack.stickers.add(
+                                                index + 1,
+                                                if (soundName != null) {
+                                                    sticker.copy(
+                                                        id = id, fileName = fileName,
+                                                        soundFileName = soundName,
+                                                    )
+                                                } else {
+                                                    sticker.copy(
+                                                        id = id, fileName = fileName,
+                                                        soundFileName = null,
+                                                        soundSizeBytes = 0,
+                                                        soundDurationMs = 0,
+                                                    )
+                                                },
+                                            )
+                                            } catch (e: Exception) {
+                                                // Jangan tinggalkan file yatim
+                                                // yang tidak tercatat.
+                                                store.stickerFile(pack.id, fileName)
+                                                    .delete()
+                                                listOf("opus", "m4a").forEach { ext ->
+                                                    store.stickerFile(
+                                                        pack.id, "sound_$id.$ext",
+                                                    ).delete()
+                                                }
+                                                throw e
+                                            }
+                                            if (soundMissing) {
+                                                "Stiker diduplikat tanpa suara: " +
+                                                    "file suara aslinya hilang."
+                                            } else if (soundName != null) {
+                                                "Stiker diduplikat beserta suaranya."
+                                            } else {
+                                                "Stiker diduplikat."
+                                            }
+                                        }
+                                    } catch (e: Exception) {
+                                        DebugLog.log(
+                                            context, "stiker",
+                                            "duplikat gagal " +
+                                                "exception=${e.javaClass.simpleName}",
+                                        )
+                                        "Duplikat stiker gagal: " +
+                                            (e.message ?: "penyimpanan bermasalah")
                                     }
                                     onChanged()
-                                    toast("Stiker diduplikat.")
+                                    toast(message)
                                 }
                             }
                         },
@@ -1429,6 +1882,48 @@ private fun PackDetailScreen(
                     text = "Batal",
                     height = Tok.ButtonHeightS,
                     onClick = { pendingAnimated = null },
+                )
+            },
+            containerColor = Tok.Surface,
+        )
+    }
+
+    pendingVideoUri?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { pendingVideoUri = null },
+            shape = RoundedCornerShape(Tok.Radius),
+            title = {
+                Text(
+                    "Paket ini statis",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Tok.Text,
+                )
+            },
+            text = {
+                Text(
+                    "WhatsApp mewajibkan satu paket satu jenis: statis atau animasi, " +
+                        "tidak boleh campur. Video ini jadi stiker animasi " +
+                        "(dengan suara aslinya bila dipilih) di paket animasi baru " +
+                        "bernama \"${pack.name} Animasi\".",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Tok.Muted,
+                )
+            },
+            confirmButton = {
+                PrimaryButton(
+                    text = "Buat paket animasi",
+                    height = Tok.ButtonHeightS,
+                    onClick = {
+                        pendingVideoUri = null
+                        onVideoSticker(uri, true)
+                    },
+                )
+            },
+            dismissButton = {
+                NeutralButton(
+                    text = "Batal",
+                    height = Tok.ButtonHeightS,
+                    onClick = { pendingVideoUri = null },
                 )
             },
             containerColor = Tok.Surface,
