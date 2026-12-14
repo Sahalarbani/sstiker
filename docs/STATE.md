@@ -363,3 +363,50 @@
   Belum terbukti di HP: update in-app ke v1.3.3, video kucing yang
   sama suara terpasang + badge speaker, paket min 3 stiker, tambah
   ke WA, kirim + ketuk bunyi, sinkron suara-gambar.
+- 2026-12-15 PENJAGA DUPLIKAT v1.3.4 SELESAI (user setujui; bukti paket
+  "audio" berisi kucing lama tanpa suara + kucing baru bersuara dengan
+  WebP identik byte-per-byte, WA tray hanya menampilkan yang lama):
+  Duplicate.kt baru — SHA-256 isi file WebP disimpan di packs.json
+  ("hash", StickerItem.imageHash), data lama tanpa hash dihitung dari
+  file saat dibutuhkan (ukuran metadata beda dari file = hitung ulang),
+  persist migrasi tanpa menaikkan image_data_version. Deteksi di semua
+  jalur simpan: editor statis (import statis lewat sini), editor
+  animasi/video (import GIF/WebP animasi + video lewat sini; suara baru
+  = pending video / suara lama saat edit), duplikat stiker
+  (diperingatkan sebelum menyalin, pilihan Tetap duplikat/Batal —
+  Ganti tidak masuk akal untuk salinan identik), duplikat paket
+  menyalin hash apa adanya (badge + penjaga WA yang menangkap).
+  Dialog "Gambar ini sudah ada di paket" + konteks suara
+  (baru bersuara/lama tidak, keduanya bersuara, keduanya tidak, lama
+  bersuara/baru tidak): Ganti yang lama (utama/disaran kecuali
+  membuang suara lama; posisi urutan dipertahankan, file gambar+suara
+  lama dihapus, version naik lewat refreshTray), Tetap simpan keduanya
+  (peringatan WA hanya menampilkan satu), Batal (hasil edit + suara
+  tetap di editor). Simpan animasi tetap atomik: duplikat dibuang dari
+  metadata sebelum store.save, file-nya dihapus hanya sesudah simpan
+  terbukti sukses (AnimSaveOutcome.filesToDelete) supaya rollback utuh.
+  Badge "Duplikat" merah kecil di grid + teks peringatan di detail.
+  Tambah ke WhatsApp/Business: paket yang sudah terlanjur duplikat
+  diperingatkan sebelum intent — Perbaiki otomatis (pertahankan yang
+  bersuara; sama-sama bersuara/tidak pertahankan yang lebih baru;
+  file gambar+suara yang dibuang dihapus, version naik, lalu lanjut
+  tambah; bila jadi <3 stiker validasi menolak jujur) atau Lanjut apa
+  adanya atau Batal. Hash sama di paket lain boleh. Bantuan ditambah
+  bagian Gambar duplikat. Pipeline audio v1.3.3 TIDAK diubah
+  (VideoEngine/Sound tidak disentuh). Unit test DuplicateTest 10 test:
+  vektor SHA-256, saran ganti 4 kombinasi suara, deteksi hanya
+  se-paket + exclude diri + hash kosong, ganti mempertahankan urutan
+  (baru/edit/tetap), grup+badge, perbaiki otomatis bersuara/terbaru,
+  ringkasan. Gerbang 3 prompt user dijalankan sebelum push (review
+  senior menemukan + memperbaiki penghapusan file duplikat animasi
+  sebelum outcome final; langkah verifikasi HP + daftar asumsi di
+  laporan). Validator 0 hard error (27 file), grep import polos bersih.
+  Commit 3487a23 Release v1.3.4, CI 49378508508 HIJAU satu run,
+  rilis https://github.com/Sahalarbani/sstiker/releases/tag/v1.3.4
+  APK Sstiker-v1.3.4.apk 1.430.771 byte, fingerprint sertifikat
+  SHA-256 sama persis v1.3.3 (0B:91:9B:A8:...:E8:CF, diverifikasi dari
+  APK rilis; string dialog baru terbukti ada di dex). Belum terbukti
+  di HP: update in-app ke v1.3.4, paket "audio" badge Duplikat +
+  perbaiki otomatis mempertahankan kucing bersuara + tambah ke WA
+  tampil bersuara, dialog ganti saat simpan video/gambar yang sama,
+  tetap keduanya, batal, duplikat stiker diperingatkan.
