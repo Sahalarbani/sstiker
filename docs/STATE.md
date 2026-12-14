@@ -196,3 +196,56 @@
   AV1), rotasi portrait, sinkron audio-frame, remux Opus OGG, suara
   hasil di WA, performa/RAM. Bagian 2: picker video + UI trim/fps +
   sambung editor animasi + simpan suara, baru rilis v1.3.0.
+- 2026-12-14 VIDEO Bagian 2 (UI + simpan atomik) + RILIS v1.3.0 SELESAI:
+  commit Contents API per file (git-data trees tetap ditolak policy 403,
+  termasuk tree kecil base_tree; blob lolos, trees tidak): 96825f0 Models,
+  4f464bc Sound, 673c023 VideoPrepScreen baru, d335ab7 AnimEditor, 53e9a95
+  Extras, df411b8 test, 2a7f18f MainActivity, c1bde57 README, 33f61fb
+  APP_VERSION, a5f491d Release (gradle 1.3.0/versionCode 7), 6a1e442
+  Release perbaikan import. CI merah di tengah: 49218358086/49218362183/
+  49218370002 Unresolved CircleShape (import rusak kena replace global
+  nama fully-qualified, validator tidak menangkap import polos; pelajaran:
+  grep ^import [A-Z] sebelum push), 49218364719 mismatch APP_VERSION
+  sesaat (urutan file Contents API). CI rilis 49218493676 HIJAU (unit test
+  lama + validasi suara paket baru + assembleRelease signed + publish),
+  rilis https://github.com/Sahalarbani/sstiker/releases/tag/v1.3.0 APK
+  Sstiker-v1.3.0.apk 1.414.391 byte, signature sama.
+  Isi UI: tombol Video di detail paket (Photo Picker VideoOnly) + Pilih
+  file gambar/video (OpenDocument image/*+video/*, deteksi mime/ekstensi,
+  izin persisten dicoba untuk OpenDocument); paket statis berisi lewat
+  dialog buat paket animasi baru sebelum layar persiapan. Layar persiapan
+  Gelap Premium: pratinjau VideoView bawaan (tanpa dependensi baru) putar/
+  jeda dengan bunyi asli, hanya di rentang potongan lalu ulang, rotasi
+  metadata diterapkan manual (VideoView tidak melakukannya), slider mulai
+  + durasi maks 10 dtk, fps 10/12/15 segmented, saklar suara asli (mati =
+  pratinjau ikut bisu + stiker tanpa suara; tanpa track audio = saklar
+  nonaktif + keterangan), perkiraan frame dari planVideoFrames, progres
+  ekstraksi frame lalu audio rentang trim yang sama persis + batal nyata
+  (AtomicBoolean ke isCancelled mesin). Audio gagal = dialog lanjut tanpa
+  suara/batal; NoAudio/saklar mati = lanjut + toast jujur. Editor animasi:
+  pratinjau audio hasil ekstraksi (atau suara lama saat edit ulang) mulai
+  bersamaan dari awal rentang, ulang tiap loop, ikut jeda (sinkron sebatas
+  itu, bukan per sampel); trim+kecepatan dikunci untuk hasil video supaya
+  durasi stiker = rentang trim = rentang suara.
+  Simpan atomik: suara staging cacheDir/video_audio (dibersihkan saat app
+  mulai, dibuang bila keluar editor tanpa simpan), saat Simpan webp+suara
+  ditulis tmp di folder paket, suara divalidasi probeFile, backup file
+  lama, rename ke final sound_<stickerId>.<ext>, metadata disimpan;
+  gagal di tengah = rollback metadata + file dari backup, editor tetap
+  terbuka, tidak ada stiker setengah jadi/suara yatim tercatat. Guard
+  animSaving anti simpan ganda + back saat simpan.
+  Celah audit suara beres: badge ikon suara di thumbnail grid; validasi
+  sebelum Tambah ke WA mengecek file suara aktual (ada/ukuran/durasi
+  probe) di background dengan pesan menyebut nomor stiker
+  (validatePackSounds murni + unit test); duplikat stiker menyalin file+
+  metadata suara (file hilang = duplikat tanpa suara + pesan, gagal copy
+  membersihkan file yatim), duplikat paket metadata suara dinolkan bila
+  file tidak tersalin. Bantuan diperbarui (video+suara asli, batas
+  10dtk/500KB/1MB, kalimat video belum ada dihapus, catatan jujur suara
+  paket WA 2.26.46.82 vs dokumen >=2.26.48.10 dipertahankan).
+  Belum terbukti di HP: update in-app ke v1.3.0, pilih video asli (rotasi
+  portrait pratinjau + frame), bunyi pratinjau, ekstraksi frame/audio
+  Helio G35 (codec H.264/HEVC/VP9/AV1, RAM, kecepatan, batal), sinkron
+  audio editor, simpan + badge, tambah paket video ke WA 2.26.46.82
+  (bergerak + suara bunyi saat ketuk/kirim), duplikat bersuara, validasi
+  suara hilang. Itu tes user; jangan install/update WA dari sini.
