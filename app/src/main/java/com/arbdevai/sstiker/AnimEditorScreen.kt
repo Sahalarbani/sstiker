@@ -2,6 +2,7 @@ package com.arbdevai.sstiker
 
 import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
+import android.media.MediaPlayer
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,12 +30,14 @@ import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -57,6 +60,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 private val AnimPalette = listOf(
     0xFFFFFFFF, 0xFF000000, 0xFF25D366, 0xFFFFD60A, 0xFFFF9500,
@@ -94,6 +98,15 @@ fun renderAnimFrame(
     return out
 }
 
+/**
+ * Editor animasi. [soundFile] suara yang menempel (suara asli video hasil
+ * ekstraksi, atau suara stiker lama saat edit ulang): pratinjau memutarnya
+ * mulai bersamaan dari awal rentang, ulang tiap loop animasi, dan ikut
+ * jeda. Sinkronnya sebatas itu (render frame bisa bergeser sedikit di HP
+ * lambat), bukan sinkron per sampel. [lockTrimSpeed] untuk hasil video:
+ * potongan + kecepatan dikunci dari layar video supaya durasi stiker tetap
+ * sama dengan rentang suara aslinya.
+ */
 @Composable
 fun AnimEditorScreen(
     source: AnimSource,
@@ -101,6 +114,9 @@ fun AnimEditorScreen(
     onBack: () -> Unit,
     onSave: (AnimEngine.AnimExportResult) -> Unit,
     toast: (String) -> Unit = {},
+    soundFile: File? = null,
+    soundLabel: String? = null,
+    lockTrimSpeed: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
     val totalSec = (source.totalMs / 1000f).coerceAtLeast(0.1f)
@@ -126,6 +142,9 @@ fun AnimEditorScreen(
     // tampil selagi render berikutnya jalan, jadi UI tidak macet dan
     // tidak ada cache bitmap besar (aman RAM Helio G35 4GB).
     var preview by remember { mutableStateOf<Bitmap?>(null) }
+    var soundPlayer by remember(soundFile) { mutableStateOf<MediaPlayer?>(null) }
+    var soundReady by remember(soundFile) { mutableStateOf(false) }
+    var soundError by remember(soundFile) { mutableStateOf(false) }
 
     val plan = remember(source, trimStart, trimEnd, speed) {
         planFrames(
@@ -145,6 +164,58 @@ fun AnimEditorScreen(
             val dur = plan[planIndex.coerceIn(0, plan.lastIndex)].durationMs
             delay(dur.toLong().coerceAtLeast(16L))
             planIndex = (planIndex + 1) % plan.size
+        }
+    }
+    DisposableEffect(soundFile) {
+        val file = soundFile
+        var mp: MediaPlayer? = null
+        if (file != null && file.exists()) {
+            try {
+                mp = MediaPlayer().apply {
+                    setDataSource(file.absolutePath)
+                    setOnPreparedListener { soundReady = true }
+                    setOnErrorListener { _, _, _ -> soundError = true; true }
+                    prepareAsync()
+                }
+                soundPlayer = mp
+            } catch (e: Exception) {
+                soundError = true
+            }
+        }
+        onDispose {
+            try {
+                mp?.release()
+            } catch (e: Exception) {
+                // Sudah dilepas.
+            }
+        }
+    }
+    // Audio pratinjau: mulai dari awal rentang saat putar/loop ulang,
+    // ikut berhenti saat jeda. Frame dirender async, jadi ini sinkron
+    // sebisa mungkin dari awal rentang, bukan per sampel.
+    LaunchedEffect(playing, soundReady) {
+        val mp = soundPlayer ?: return@LaunchedEffect
+        if (!soundReady || soundError) return@LaunchedEffect
+        try {
+            if (playing) {
+                if (planIndex == 0) mp.seekTo(0)
+                mp.start()
+            } else if (mp.isPlaying) {
+                mp.pause()
+            }
+        } catch (e: Exception) {
+            soundError = true
+        }
+    }
+    LaunchedEffect(planIndex) {
+        val mp = soundPlayer ?: return@LaunchedEffect
+        if (playing && soundReady && !soundError && planIndex == 0) {
+            try {
+                mp.seekTo(0)
+                mp.start()
+            } catch (e: Exception) {
+                soundError = true
+            }
         }
     }
     LaunchedEffect(currentFrame, cover, maskTick, textTick) {
@@ -334,6 +405,31 @@ fun AnimEditorScreen(
                 )
             }
         }
+        if (soundFile != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Tok.GapS),
+            ) {
+                Icon(
+                    Icons.Filled.VolumeUp,
+                    contentDescription = null,
+                    tint = Tok.Muted,
+                    modifier = Modifier.size(Tok.IconS),
+                )
+                Text(
+                    when {
+                        soundError ->
+                            "Suara terpasang, tapi tidak bisa diputar di perangkat ini."
+                        soundLabel != null -> soundLabel
+                        else -> "Suara stiker terpasang, ikut putar/jeda pratinjau."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Tok.Muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
         SegmentedControl(
             options = listOf("Pas penuh", "Penuhi"),
             selectedIndex = if (cover) 1 else 0,
@@ -344,6 +440,17 @@ fun AnimEditorScreen(
             Modifier.weight(1f).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(Tok.Gap),
         ) {
+            if (lockTrimSpeed) {
+                AnimPanel("Potongan video") {
+                    Text(
+                        "Potongan dan kecepatan dikunci dari layar video " +
+                            "supaya gambar dan suara asli tetap sinkron " +
+                            "(${fmtSec(resultSec)} dtk). Untuk rentang lain, " +
+                            "kembali dan pilih video lagi.",
+                        style = MaterialTheme.typography.bodySmall, color = Tok.Muted,
+                    )
+                }
+            } else {
             AnimPanel("Potong") {
                 CompactSlider(
                     label = "Mulai",
@@ -367,6 +474,7 @@ fun AnimEditorScreen(
                     selectedIndex = speeds.indexOf(speed).coerceAtLeast(0),
                     onSelect = { speed = speeds[it] },
                 )
+            }
             }
             AnimPanel("Hapus background") {
                 Row(horizontalArrangement = Arrangement.spacedBy(Tok.GapS)) {
