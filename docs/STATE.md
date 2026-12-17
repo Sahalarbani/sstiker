@@ -424,3 +424,11 @@
   Bantuan ditambah bagian Menghapus paket. Tidak ada intent
   segarkan/hapus resmi, jadi tidak dikarang. Belum terbukti di HP:
   apakah notifyChange benar-benar menyembuhkan tray hantu.
+  CI pertama 50120059839 merah (Uri.Builder.buildUpon tidak ada,
+  validator tidak menangkap), diperbaiki providerUri per URI;
+  CI 50120879385 HIJAU commit 0f5708c, rilis v1.3.5 APK
+  Sstiker-v1.3.5.apk 1.430.778 byte, fingerprint sertifikat SHA-256
+  sama persis v1.3.4 (0B:91:9B:A8:...:E8:CF, diverifikasi dari APK
+  rilis), string dialog baru ada di dex. Gerbang 3 prompt dijalankan
+  sebelum push (review menemukan tombol Hapus bisa diketuk sebelum
+  cek whitelist selesai, diperbaiki disabled + teks Mengecek).
