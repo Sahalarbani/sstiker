@@ -75,7 +75,7 @@ import kotlin.math.floor
 /** Fraksi tahap [start]..[end] dari pekerjaan selesai [done]/[total]. Murni. */
 fun stageFraction(start: Float, end: Float, done: Int, total: Int): Float {
     if (total <= 0) return start.coerceIn(0f, 1f)
-    val frac = done.toFloat() / total.toFloat()
+    val frac = (done.toFloat() / total.toFloat()).coerceIn(0f, 1f)
     return (start + (end - start) * frac).coerceIn(0f, 1f)
 }
 
