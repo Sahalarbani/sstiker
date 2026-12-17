@@ -502,3 +502,16 @@
   berdenyut halus (radial gradient di ujung garis, bukan titik
   penanda terpisah), persen angka floor nilai tampil naik satu-satu.
   Kelancaran gerak di Helio G35 belum terbukti sampai tes HP.
+- 2026-12-18 v1.3.6 RILIS: commit 1a68558, CI 50128950625 HIJAU
+  (unit test termasuk batas byte desimal + ProcessingLogicTest,
+  assembleRelease signed, verifikasi WebP animasi, publish), rilis
+  https://github.com/Sahalarbani/sstiker/releases/tag/v1.3.6 APK
+  Sstiker-v1.3.6.apk 1.447.161 byte, fingerprint sertifikat SHA-256
+  sama persis v1.3.5 (0B:91:9B:A8:...:E8:CF, diverifikasi dari APK
+  rilis keduanya), string Kegedean/Perkecil/layar proses ada di dex.
+  CI merah di tengah jalan: 50126252210 test lama validasiSuara
+  masih mengharap batas 1024*1024, 50127274496 sisa token "" di
+  AnimEditorScreen (validator tidak menangkap), 50128102300
+  stageFraction belum menjepit fraksi tahap; ketiganya diperbaiki
+  sebelum rilis hijau. Belum terbukti di HP: semua daftar tes
+  v1.3.6 di atas (badge/perkecil/tambah WA/log + layar proses).
