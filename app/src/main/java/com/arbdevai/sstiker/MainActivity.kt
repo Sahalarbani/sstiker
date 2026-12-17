@@ -37,6 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -369,7 +370,7 @@ fun AppRoot() {
                                     }
                                     if (result == null) {
                                         // Tetap di editor supaya hasil edit tidak hilang.
-                                        toast("Gagal: gambar tidak bisa dikompres ke <=100 KB pada 512x512. Coba potong/zoom lebih dekat atau kurangi detail, lalu Simpan lagi.")
+                                        toast("Gagal: gambar tidak bisa dikompres ke <=${WaSpec.STICKER_ENCODE_MAX_BYTES} byte pada 512x512. Coba potong/zoom lebih dekat atau kurangi detail, lalu Simpan lagi.")
                                         return@launch
                                     }
                                     // Penjaga duplikat: hash isi WebP hasil
@@ -637,7 +638,7 @@ fun AppRoot() {
                                                 probed = SoundOps.probeFile(soundTmp)
                                                     ?: throw IllegalStateException(
                                                         "suara hasil ekstraksi tidak " +
-                                                            "valid (maks 1 MB / 10 detik)",
+                                                            "valid (maks ${WaSpec.SOUND_MAX_BYTES} byte / 10 detik)",
                                                     )
                                             }
                                             backup(finalWebp)
@@ -1336,6 +1337,24 @@ fun StickerThumb(file: File, modifier: Modifier = Modifier) {
     }
 }
 
+/** Badge peringatan merah kecil di pojok thumbnail grid (Kegedean/Duplikat). */
+@Composable
+private fun GridBadge(text: String) {
+    Box(
+        Modifier.clip(CircleShape)
+            .background(Tok.Surface2)
+            .border(Tok.BorderWidth, Tok.Danger, CircleShape)
+            .padding(horizontal = Tok.Space8, vertical = Tok.Space4),
+    ) {
+        Text(
+            text,
+            style = MaterialTheme.typography.labelSmall,
+            color = Tok.Danger,
+            maxLines = 1,
+        )
+    }
+}
+
 /** Meta satu baris di bawah thumbnail: "34 frame · 2,1 dtk · 364KB". */
 private fun stickerMeta(sticker: StickerItem): String {
     val size = when {
@@ -1446,18 +1465,30 @@ private fun PackDetailScreen(
     var waLoaded by remember(pack.id, pack.imageDataVersion) { mutableStateOf(false) }
     var refreshTick by remember { mutableStateOf(0) }
     var duplicateIds by remember(pack.id) { mutableStateOf<Set<String>>(emptySet()) }
+    var oversizeIds by remember(pack.id) { mutableStateOf<Set<String>>(emptySet()) }
+    var shrinkingId by remember { mutableStateOf<String?>(null) }
     var waDuplicate by remember { mutableStateOf<Pair<String, String>?>(null) }
     var duplicateStickerWarn by remember { mutableStateOf<StickerItem?>(null) }
 
-    // Badge duplikat: hash data lama dihitung dari file sekali lalu
-    // disimpan (persist saja, image_data_version tidak naik karena isi
-    // paket tidak berubah).
+    // Badge duplikat + kegedean dari file AKTUAL di disk (bukan metadata):
+    // hash data lama dihitung sekali lalu disimpan (persist saja,
+    // image_data_version tidak naik karena isi paket tidak berubah), dan
+    // stiker yang melewati batas resmi WA ditandai Kegedean supaya
+    // ketahuan sebelum menekan Tambah ke WhatsApp.
     LaunchedEffect(pack.id, pack.imageDataVersion, pack.stickers.size) {
-        duplicateIds = withContext(Dispatchers.IO) {
+        val (dups, overs) = withContext(Dispatchers.IO) {
             val hashes = resolveStickerHashes(pack, store)
             if (applyStickerHashes(pack, hashes)) onPersistOnly()
-            duplicateStickerIds(pack.stickers, hashes)
+            val fileSizes = pack.stickers.map { st ->
+                val f = store.stickerFile(pack.id, st.fileName)
+                if (f.exists()) f.length() else -1L
+            }
+            duplicateStickerIds(pack.stickers, hashes) to
+                oversizeStickerIndices(pack, fileSizes)
+                    .map { pack.stickers[it].id }.toSet()
         }
+        duplicateIds = dups
+        oversizeIds = overs
     }
 
     BackHandler { onBack() }
@@ -1572,7 +1603,7 @@ private fun PackDetailScreen(
                         is DecodeResult.Success -> try {
                             val fitted = ImageOps.fitToSticker(r.bitmap)
                             val bytes = ImageOps.encodeTrayPng(fitted)
-                                ?: return@withContext "Gambar tray tidak bisa jadi 96x96 PNG <=50 KB."
+                                ?: return@withContext "Gambar tray tidak bisa jadi 96x96 PNG <=${WaSpec.TRAY_ENCODE_MAX_BYTES} byte."
                             val dir = store.packDir(pack.id).apply { mkdirs() }
                             File(dir, pack.trayFileName).writeBytes(bytes)
                             null
@@ -1597,34 +1628,64 @@ private fun PackDetailScreen(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         refreshTick++
+        val error = result.data?.getStringExtra("validation_error")
+        val sizes = pack.stickers.joinToString(",") { st ->
+            val f = store.stickerFile(pack.id, st.fileName)
+            if (f.exists()) f.length().toString() else "-1"
+        }
+        DebugLog.log(
+            context, "wa",
+            "hasil tambah resultCode=${result.resultCode} " +
+                "validation_error=${error?.take(200) ?: "-"} " +
+                "ukuran=[$sizes] batas=${stickerSizeLimit(pack.animated)} " +
+                "animasi=${pack.animated} versi=${pack.imageDataVersion}",
+        )
         if (result.resultCode == Activity.RESULT_OK) {
             toast("Paket ditambah ke WhatsApp.")
         } else {
-            val error = result.data?.getStringExtra("validation_error")
             toast(
-                if (!error.isNullOrBlank()) "WhatsApp menolak paket: $error"
-                else "Penambahan dibatalkan atau ditolak WhatsApp."
+                if (!error.isNullOrBlank()) {
+                    "WhatsApp menolak paket: $error Detailnya di Log debug (Tentang)."
+                } else {
+                    "Penambahan dibatalkan atau ditolak WhatsApp. " +
+                        "Detailnya di Log debug (Tentang)."
+                }
             )
         }
     }
 
     fun startAdd(targetPackage: String, skipDuplicateCheck: Boolean = false) {
-        val error = validatePackForWhatsApp(pack.name, pack.publisher, pack.stickers.size)
-        if (error != null) { toast(error); return }
-        val trayFile = store.stickerFile(pack.id, pack.trayFileName)
-        if (!trayFile.exists() || trayFile.length() == 0L ||
-            trayFile.length() > WaSpec.TRAY_MAX_BYTES
-        ) {
-            toast("Ikon tray belum ada atau terlalu besar. Buka Ganti ikon tray lalu pilih Otomatis/gambar.")
-            return
-        }
+        // Ukuran file AKTUAL di disk, bukan metadata sizeBytes: metadata
+        // bisa basi, file yang diserve ke WhatsApp adalah yang di disk.
         val fileSizes = pack.stickers.map { st ->
             val f = store.stickerFile(pack.id, st.fileName)
             if (f.exists()) f.length() else -1L
         }
+        val limit = stickerSizeLimit(pack.animated)
+        fun blocked(reason: String) {
+            DebugLog.log(
+                context, "wa",
+                "tambah diblokir target=$targetPackage sebab=$reason " +
+                    "ukuran=[${fileSizes.joinToString(",")}] batas=$limit " +
+                    "animasi=${pack.animated} versi=${pack.imageDataVersion}",
+            )
+            toast(reason)
+        }
+        val error = validatePackForWhatsApp(pack.name, pack.publisher, pack.stickers.size)
+        if (error != null) { blocked(error); return }
+        val trayFile = store.stickerFile(pack.id, pack.trayFileName)
+        val traySize = if (trayFile.exists()) trayFile.length() else -1L
+        if (traySize <= 0 || traySize > WaSpec.TRAY_MAX_BYTES) {
+            blocked(
+                "Ikon tray ${if (traySize <= 0) "belum ada" else "$traySize byte, " +
+                    "batas WhatsApp ${WaSpec.TRAY_MAX_BYTES} byte"}. " +
+                    "Buka Ganti ikon tray lalu pilih Otomatis/gambar."
+            )
+            return
+        }
         val contentsError = validatePackContents(pack, fileSizes)
         if (contentsError != null) {
-            toast(contentsError)
+            blocked(contentsError)
             return
         }
         if (packCount > WaSpec.APP_PACKS_MAX) {
@@ -1645,6 +1706,11 @@ private fun PackDetailScreen(
                     }
                 }
                 if (summary != null) {
+                    DebugLog.log(
+                        context, "wa",
+                        "tambah menunggu keputusan duplikat target=$targetPackage " +
+                            "ukuran=[${fileSizes.joinToString(",")}] batas=$limit",
+                    )
                     waDuplicate = targetPackage to summary
                     return@launch
                 }
@@ -1669,12 +1735,24 @@ private fun PackDetailScreen(
                 validatePackSounds(pack, checks)
             }
             if (soundError != null) {
-                toast(soundError)
+                blocked(soundError)
                 return@launch
             }
+            DebugLog.log(
+                context, "wa",
+                "tambah dimulai target=$targetPackage " +
+                    "ukuran=[${fileSizes.joinToString(",")}] batas=$limit " +
+                    "tray=$traySize animasi=${pack.animated} " +
+                    "versi=${pack.imageDataVersion}",
+            )
             try {
                 addToWa.launch(WaHelper.addPackIntent(pack, targetPackage))
             } catch (e: Exception) {
+                DebugLog.log(
+                    context, "wa",
+                    "tambah gagal intent target=$targetPackage " +
+                        "exception=${e.javaClass.simpleName}",
+                )
                 toast("WhatsApp tidak ditemukan di HP ini.")
             }
         }
@@ -1824,6 +1902,25 @@ private fun PackDetailScreen(
                 }
             },
         )
+        if (oversizeIds.isNotEmpty()) {
+            val numbers = pack.stickers.withIndex()
+                .filter { it.value.id in oversizeIds }
+                .joinToString(", ") { (it.index + 1).toString() }
+            Text(
+                "Stiker $numbers kegedean, melewati batas WhatsApp " +
+                    "${stickerSizeLimit(pack.animated)} byte dan akan ditolak. " +
+                    "Ketuk stikernya lalu pilih Perkecil.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Tok.Danger,
+            )
+        }
+        if (shrinkingId != null) {
+            Text(
+                "Memperkecil stiker, tunggu sebentar...",
+                style = MaterialTheme.typography.bodySmall,
+                color = Tok.Muted,
+            )
+        }
         if (duplicateIds.isNotEmpty()) {
             Text(
                 "Ada gambar duplikat di paket ini (tanda Duplikat). " +
@@ -1881,27 +1978,21 @@ private fun PackDetailScreen(
                                 store.stickerFile(pack.id, sticker.fileName),
                                 Modifier.fillMaxSize(),
                             )
-                            if (sticker.id in duplicateIds) {
-                                Box(
+                            if (sticker.id in duplicateIds ||
+                                sticker.id in oversizeIds
+                            ) {
+                                Column(
                                     Modifier.align(Alignment.TopStart)
-                                        .padding(Tok.Space4)
-                                        .clip(CircleShape)
-                                        .background(Tok.Surface2)
-                                        .border(
-                                            Tok.BorderWidth, Tok.Danger,
-                                            CircleShape,
-                                        )
-                                        .padding(
-                                            horizontal = Tok.Space8,
-                                            vertical = Tok.Space4,
-                                        ),
+                                        .padding(Tok.Space4),
+                                    verticalArrangement =
+                                        Arrangement.spacedBy(Tok.Space4),
                                 ) {
-                                    Text(
-                                        "Duplikat",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Tok.Danger,
-                                        maxLines = 1,
-                                    )
+                                    if (sticker.id in oversizeIds) {
+                                        GridBadge("Kegedean")
+                                    }
+                                    if (sticker.id in duplicateIds) {
+                                        GridBadge("Duplikat")
+                                    }
                                 }
                             }
                             if (sticker.soundFileName != null) {
@@ -1929,7 +2020,11 @@ private fun PackDetailScreen(
                         Text(
                             stickerMeta(sticker),
                             style = MaterialTheme.typography.labelSmall,
-                            color = Tok.Muted,
+                            color = if (sticker.id in oversizeIds) {
+                                Tok.Danger
+                            } else {
+                                Tok.Muted
+                            },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -2033,6 +2128,152 @@ private fun PackDetailScreen(
         }
     }
 
+    /**
+     * Perkecil stiker kegedean di tempat: decode file tersimpan (frame
+     * WebP animasi lewat AnimEngine, statis lewat ImageOps), encode ulang
+     * ke target aman (499.000/99.000 byte), tulis atomik tmp+backup+
+     * rename, suara tidak disentuh, hash/ukuran/frame/durasi diperbarui,
+     * image_data_version naik + notifyChange provider lewat onChanged.
+     */
+    fun shrinkSticker(sticker: StickerItem) {
+        if (shrinkingId != null) return
+        shrinkingId = sticker.id
+        val number = pack.stickers.indexOfFirst { it.id == sticker.id } + 1
+        scope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                val file = store.stickerFile(pack.id, sticker.fileName)
+                val oldSize = if (file.exists()) file.length() else -1L
+                val encodeLimit = stickerEncodeLimit(sticker.animated)
+                try {
+                    if (oldSize <= 0) {
+                        return@withContext null to
+                            "Stiker $number: file-nya hilang, tidak bisa diperkecil."
+                    }
+                    var frameCount = sticker.frameCount
+                    var durationMs = sticker.durationMs
+                    val bytes: ByteArray = if (sticker.animated) {
+                        val source = AnimEngine.decodeAnimatedFile(file)
+                            ?: return@withContext null to
+                                "Stiker $number: frame animasinya tidak bisa " +
+                                "dibaca untuk diperkecil. Edit ulang stiker itu."
+                        val frames512 = source.frames.map { frame ->
+                            if (frame.width == WaSpec.STICKER_PX &&
+                                frame.height == WaSpec.STICKER_PX
+                            ) {
+                                frame
+                            } else {
+                                ImageOps.fitToSticker(frame)
+                            }
+                        }
+                        val encoded = AnimEngine.encodeAnimated(
+                            frames512, source.durationsMs,
+                        ) ?: return@withContext null to
+                            "Stiker $number gagal diperkecil ke " +
+                            "<=$encodeLimit byte. Edit ulang dengan trim " +
+                            "lebih pendek atau frame lebih sedikit."
+                        frameCount = encoded.frameCount
+                        durationMs = encoded.durationMs
+                        encoded.bytes
+                    } else {
+                        val bmp = ImageOps.decodeFile(file)
+                            ?: return@withContext null to
+                                "Stiker $number: gambarnya tidak bisa dibaca " +
+                                "untuk diperkecil. Edit ulang stiker itu."
+                        val fitted = if (bmp.width == WaSpec.STICKER_PX &&
+                            bmp.height == WaSpec.STICKER_PX
+                        ) {
+                            bmp
+                        } else {
+                            ImageOps.fitToSticker(bmp)
+                        }
+                        ImageOps.encodeStickerWebp(fitted)?.bytes
+                            ?: return@withContext null to
+                                "Stiker $number gagal diperkecil ke " +
+                                "<=$encodeLimit byte. Edit ulang stiker itu."
+                    }
+                    if (bytes.size > encodeLimit) {
+                        return@withContext null to
+                            "Stiker $number hasil perkecil masih " +
+                            "${bytes.size} byte, di atas target $encodeLimit byte."
+                    }
+                    // Tulis atomik: tmp -> backup file lama -> rename final.
+                    // Gagal di tengah = file lama dipulihkan, tidak ada
+                    // stiker setengah jadi.
+                    val tmp = File(file.parentFile, sticker.fileName + ".shrink.tmp")
+                    val backup = File(file.parentFile, sticker.fileName + ".shrink.bak")
+                    try {
+                        tmp.writeBytes(bytes)
+                        if (tmp.length() != bytes.size.toLong()) {
+                            throw IllegalStateException("tulis tmp tidak utuh")
+                        }
+                        backup.delete()
+                        if (!file.renameTo(backup)) {
+                            throw IllegalStateException("backup file lama gagal")
+                        }
+                        if (!tmp.renameTo(file)) {
+                            backup.renameTo(file)
+                            throw IllegalStateException("rename hasil perkecil gagal")
+                        }
+                        backup.delete()
+                    } catch (e: Exception) {
+                        tmp.delete()
+                        if (!file.exists() && backup.exists()) backup.renameTo(file)
+                        throw e
+                    }
+                    val updated = sticker.copy(
+                        sizeBytes = bytes.size.toLong(),
+                        frameCount = frameCount,
+                        durationMs = durationMs,
+                        imageHash = sha256Hex(bytes),
+                    )
+                    DebugLog.log(
+                        context, "perkecil",
+                        "ok stiker=$number animasi=${sticker.animated} " +
+                            "lama=$oldSize baru=${bytes.size} " +
+                            "target=$encodeLimit frame=$frameCount " +
+                            "durasiMs=$durationMs suara=${sticker.soundFileName != null}",
+                    )
+                    updated to
+                        "Stiker $number diperkecil: $oldSize -> ${bytes.size} byte. " +
+                        "Sekarang Tambah ke WhatsApp lagi."
+                } catch (e: Exception) {
+                    DebugLog.log(
+                        context, "perkecil",
+                        "gagal stiker=$number animasi=${sticker.animated} " +
+                            "lama=$oldSize target=$encodeLimit " +
+                            "exception=${e.javaClass.simpleName}",
+                    )
+                    null to "Perkecil stiker $number gagal: " +
+                        (e.message ?: "penyimpanan bermasalah")
+                } catch (e: OutOfMemoryError) {
+                    DebugLog.log(
+                        context, "perkecil",
+                        "gagal stiker=$number sebab=memori_penuh lama=$oldSize",
+                    )
+                    null to "Perkecil stiker $number gagal: memori HP penuh. " +
+                        "Tutup aplikasi lain lalu coba lagi."
+                }
+            }
+            shrinkingId = null
+            val (updated, message) = outcome
+            if (updated != null) {
+                val idx = pack.stickers.indexOfFirst { it.id == sticker.id }
+                if (idx < 0) {
+                    // Stiker dihapus selagi diperkecil: jangan tinggalkan
+                    // file yatim hasil rename.
+                    store.stickerFile(pack.id, sticker.fileName).delete()
+                    toast("Stiker sudah dihapus, perkecil dibatalkan.")
+                    return@launch
+                }
+                pack.stickers[idx] = updated
+                oversizeIds = oversizeIds - sticker.id
+                onChanged()
+                WaHelper.notifyPackChanged(context, pack.id)
+            }
+            toast(message)
+        }
+    }
+
     menuSticker?.let { sticker ->
         val index = pack.stickers.indexOfFirst { it.id == sticker.id }
         AlertDialog(
@@ -2052,6 +2293,24 @@ private fun PackDetailScreen(
                         text = "Edit ulang",
                         onClick = { menuSticker = null; onEditSticker(sticker) },
                     )
+                    if (sticker.id in oversizeIds ||
+                        sticker.sizeBytes > stickerSizeLimit(pack.animated)
+                    ) {
+                        MenuRow(
+                            icon = Icons.Filled.Compress,
+                            text = if (shrinkingId == sticker.id) {
+                                "Memperkecil..."
+                            } else {
+                                "Perkecil (kegedean, ${sticker.sizeBytes} byte)"
+                            },
+                            contentColor = Tok.Danger,
+                            enabled = shrinkingId == null,
+                            onClick = {
+                                menuSticker = null
+                                shrinkSticker(sticker)
+                            },
+                        )
+                    }
                     MenuRow(
                         icon = Icons.Filled.ContentCopy,
                         text = "Duplikat",

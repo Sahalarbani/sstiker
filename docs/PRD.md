@@ -14,12 +14,14 @@ untuk action `com.whatsapp.intent.action.ENABLE_STICKER_PACK`, permission signat
 `com.whatsapp.sticker.READ`, provider `com.whatsapp.provider.sticker_whitelist_check`.
 Jadi jalur masuknya API resmi, bukan inject folder/root.
 
-- Stiker tepat 512x512 px, WebP, statis <=100KB; animasi <=500KB, durasi
+- Stiker tepat 512x512 px, WebP, statis <=100.000 byte; animasi
+  <=500.000 byte (byte DESIMAL, bukan kelipatan 1024; koreksi v1.3.6
+  sesudah stiker 508.156 byte ditolak WA), durasi
   total maks 10 detik, tiap frame min 8ms, frame pertama gambar utuh,
   animated_sticker_pack=1, tray tetap statis.
 - Paket 3-30 stiker, tidak boleh campur statis+animasi. Aplikasi 1-10 paket
   menurut spec (Sstiker editor: paket lokal boleh lebih, UI memperingatkan jujur).
-- Tray icon 96x96, maks 50KB. Rekomendasi outline 8px putih.
+- Tray icon 96x96, maks 50.000 byte. Rekomendasi outline 8px putih.
 - Nama/identifier/publisher maks 128 karakter; identifier alfanumerik + `_-.` + spasi.
 - Emoji tag maks 3 per stiker.
 - ContentProvider exported+enabled, readPermission `com.whatsapp.sticker.READ`,
@@ -49,7 +51,7 @@ Jadi jalur masuknya API resmi, bukan inject folder/root.
 Repo resmi sekarang mendukung suara opsional per stiker: kolom
 `sticker_sound_file_name`, file diserve lewat `stickers_asset/<pack_id>/<sound_file>`,
 format .opus (Ogg Opus, direkomendasikan) atau .m4a (AAC tanpa edit list),
-maks 1MB, maks 10 detik, mono dinormalisasi dianjurkan. Dokumen resmi menyebut
+maks 1.000.000 byte, maks 10 detik, mono dinormalisasi dianjurkan. Dokumen resmi menyebut
 bunyi suara paket butuh WhatsApp Android >= 2.26.48.10; WA lebih lama
 mengabaikan suara paket dan tetap menambahkan paketnya. KOREKSI user
 2026-12-14: stiker suara native SUDAH bunyi normal di WA user 2.26.46.82 saat
@@ -178,3 +180,27 @@ panjang.
     (metadata, metadata/<id>, stickers/<id>), sesudah terhapus notify
     lagi supaya WA membaca ulang. Tidak ada tombol Segarkan WhatsApp
     karangan dan tidak ada root. Rilis v1.3.5 versionCode 12.
+
+12. v1.3.6 batas byte desimal + Perkecil (2026-12-18): bukti stiker
+    animasi user 508.156 byte lolos encoder lama (batas salah
+    500*1024=512.000) lalu ditolak WhatsApp
+    (handleStickerPackPreviewResult/failed); validatePackContents
+    memang dipanggil dengan ukuran file aktual, tapi limit-nya sama
+    salahnya dan pesannya tidak menyebut nomor stiker. Perbaikan:
+    WaSpec batas resmi desimal (statis 100.000, animasi 500.000, tray
+    50.000, suara 1.000.000 byte) untuk validasi/badge + target encode
+    margin aman 1.000 byte di bawahnya (99.000/499.000/49.000/999.000)
+    untuk semua jalur encode (statis, animasi, tray, suara hasil
+    video; suara impor tetap boleh sampai batas resmi). Validasi
+    sebelum Tambah memakai ukuran file aktual, pesan menyebut nomor
+    stiker + ukuran byte + batas, Tambah diblokir. Badge Kegedean
+    merah di grid + peringatan nomor stiker. Aksi Perkecil di menu
+    stiker kegedean: decode frame WebP animasi/statis tersimpan,
+    encode ulang ke target aman, tulis atomik tmp+backup+rename,
+    suara tetap, hash+ukuran+frame/durasi diperbarui,
+    image_data_version naik + notifyChange provider. Log debug
+    mencatat blokir/mulai/hasil Tambah ke WA (resultCode,
+    validation_error, ukuran tiap stiker, batas) dan perkecil;
+    pangkas otomatis maks 200 baris/64KB terakhir; tombol Bersihkan
+    log di Tentang sudah ada sejak sebelumnya dan tetap terlihat.
+    Rilis v1.3.6 versionCode 13.

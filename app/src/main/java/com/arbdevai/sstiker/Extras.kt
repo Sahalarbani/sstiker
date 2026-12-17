@@ -240,7 +240,7 @@ fun SoundDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(Tok.GapS)) {
                 Text(
-                    "Opsional. Format .opus atau .m4a, maks 1 MB dan 10 detik. " +
+                    "Opsional. Format .opus atau .m4a, maks ${WaSpec.SOUND_MAX_BYTES} byte dan 10 detik. " +
                         "Dokumen resmi WhatsApp menyebut suara paket butuh WhatsApp " +
                         "${WaSpec.SOUND_MIN_WA} ke atas dan versi lama mengabaikan suara " +
                         "paketnya; tapi pemutar stiker suara di banyak HP sudah jalan, " +
@@ -358,7 +358,7 @@ private fun stopRecording(
     val info = SoundOps.probeFile(file)
     if (info == null) {
         file.delete()
-        toast("Rekaman tidak valid (maks 1 MB / 10 detik).")
+        toast("Rekaman tidak valid (maks ${WaSpec.SOUND_MAX_BYTES} byte / 10 detik).")
         return
     }
     val dest = File(store.packDir(pack.id), "sound_${sticker.id}.m4a")
@@ -379,7 +379,7 @@ fun exportStickerToGallery(context: Context, bitmap: Bitmap, baseName: String, w
     val mime = if (webp) "image/webp" else "image/png"
     val bytes = if (webp) {
         ImageOps.encodeStickerWebp(bitmap)?.bytes
-            ?: return "Gagal: tidak bisa dikompres ke <=100 KB."
+            ?: return "Gagal: tidak bisa dikompres ke <=${WaSpec.STICKER_ENCODE_MAX_BYTES} byte."
     } else {
         ImageOps.encodePng(bitmap)
     }
@@ -559,11 +559,15 @@ fun AboutScreen(onBack: () -> Unit, toast: (String) -> Unit) {
         )
         AboutSection(
             "Batas resmi WhatsApp",
-            "Stiker tepat 512x512 WebP maks 100 KB (animasi maks 500 KB / 10 detik), " +
-                "tray icon 96x96 maks 50 KB, " +
-                "paket 3-30 stiker, tag emoji maks 3 per stiker, suara maks 1 MB / " +
-                "10 detik. Sstiker mengompres dan memvalidasi otomatis; kalau gagal, " +
-                "pesannya ditampilkan apa adanya.",
+            "Stiker tepat 512x512 WebP maks ${WaSpec.STICKER_MAX_BYTES} byte " +
+                "(animasi maks ${WaSpec.ANIM_MAX_BYTES} byte / 10 detik), " +
+                "tray icon 96x96 maks ${WaSpec.TRAY_MAX_BYTES} byte, " +
+                "paket 3-30 stiker, tag emoji maks 3 per stiker, suara maks " +
+                "${WaSpec.SOUND_MAX_BYTES} byte / 10 detik. Batas ini byte desimal " +
+                "persis, bukan KB kelipatan 1024. Sstiker mengompres dengan margin " +
+                "aman di bawah batas dan memvalidasi ukuran file asli sebelum " +
+                "Tambah ke WhatsApp; kalau ada yang kegedean, pesannya menyebut " +
+                "nomor stikernya.",
         )
         AboutSection(
             "Stiker dari video + suara asli",
@@ -574,8 +578,9 @@ fun AboutScreen(onBack: () -> Unit, toast: (String) -> Unit) {
                 "persis, seperti stiker suara bawaan WhatsApp. Lanjut ke editor " +
                 "animasi untuk pas/penuhi, hapus background, dan teks; potongan " +
                 "dan kecepatan dikunci di editor supaya suara tetap sinkron. " +
-                "Batasnya animated WebP 512x512 maks 500 KB dan suara maks " +
-                "1 MB / 10 detik. Video tanpa suara, atau saklar dimatikan, " +
+                "Batasnya animated WebP 512x512 maks ${WaSpec.ANIM_MAX_BYTES} byte " +
+                "dan suara maks ${WaSpec.SOUND_MAX_BYTES} byte / 10 detik. " +
+                "Video tanpa suara, atau saklar dimatikan, " +
                 "jadi stiker animasi tanpa suara. Suara bisa diganti atau " +
                 "dihapus kapan saja lewat menu Suara stiker itu. Stiker " +
                 "bersuara ditandai ikon suara kecil di thumbnail-nya.",
@@ -599,7 +604,8 @@ fun AboutScreen(onBack: () -> Unit, toast: (String) -> Unit) {
                 "lag; garis luar tersedia di editor statis. Paket animasi " +
                 "terpisah dari paket statis karena " +
                 "WhatsApp melarang campur dalam satu paket. Batasnya animated " +
-                "WebP 512x512 maks 500 KB dan maks 10 detik; Sstiker menurunkan " +
+                "WebP 512x512 maks ${WaSpec.ANIM_MAX_BYTES} byte dan maks 10 detik; " +
+                "Sstiker menurunkan " +
                 "kualitas dan melewati frame otomatis bila terlalu besar.",
         )
         AboutSection(
@@ -612,6 +618,15 @@ fun AboutScreen(onBack: () -> Unit, toast: (String) -> Unit) {
                 "simpan keduanya, atau batal. Stiker duplikat ditandai " +
                 "tanda Duplikat di grid, dan Tambah ke WhatsApp menawarkan " +
                 "perbaiki otomatis (yang bersuara/terbaru dipertahankan).",
+        )
+        AboutSection(
+            "Stiker kegedean",
+            "Stiker yang ukuran file-nya melewati batas WhatsApp ditandai " +
+                "Kegedean merah di grid dan Tambah ke WhatsApp diblokir dengan " +
+                "pesan nomor stiker + ukurannya, supaya tidak ditolak WhatsApp " +
+                "diam-diam. Ketuk stiker itu lalu pilih Perkecil: gambar/frame " +
+                "animasi tersimpan di-encode ulang ke bawah batas, suara tetap " +
+                "menempel. Sesudah diperkecil, Tambah ke WhatsApp lagi.",
         )
         AboutSection(
             "Menghapus paket",
@@ -715,9 +730,11 @@ fun AboutScreen(onBack: () -> Unit, toast: (String) -> Unit) {
         }
         AboutPanel("Log debug") {
         Text(
-            "Kalau gambar gagal dibaca atau ada yang aneh, bagikan log ini. " +
-                "Isinya hanya format/ukuran gambar dan sebab gagal, tanpa nama " +
-                "file dan tanpa isi gambar kamu.",
+            "Kalau gambar gagal dibaca, paket ditolak WhatsApp, atau ada yang " +
+                "aneh, bagikan log ini. Isinya hanya format, ukuran byte, batas, " +
+                "dan sebab gagal (termasuk hasil Tambah ke WhatsApp), tanpa nama " +
+                "file dan tanpa isi gambar kamu. Log dipangkas otomatis ke " +
+                "$DEBUG_LOG_MAX_LINES baris terakhir.",
             style = MaterialTheme.typography.bodySmall, color = Tok.Muted,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(Tok.GapS)) {

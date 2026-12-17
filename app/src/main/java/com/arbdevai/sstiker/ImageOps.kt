@@ -356,7 +356,8 @@ object ImageOps {
     data class ExportResult(val bytes: ByteArray, val quality: Int)
 
     /**
-     * Encode tepat 512x512 WebP <=100KB dengan loop turun kualitas.
+     * Encode tepat 512x512 WebP <=99.000 byte (target aman, batas WA 100.000)
+     * dengan loop turun kualitas.
      * Null bila bahkan kualitas terendah tidak muat (gagal jujur ke user).
      */
     fun encodeStickerWebp(bitmap512: Bitmap): ExportResult? {
@@ -376,8 +377,9 @@ object ImageOps {
     }
 
     /**
-     * Tray icon 96x96 PNG <=50KB dari bitmap stiker mana pun.
-     * PNG foto bisa lewat 50KB; turunkan kedalaman warna (posterize) bertahap.
+     * Tray icon 96x96 PNG <=49.000 byte (target aman, batas WA 50.000)
+     * dari bitmap stiker mana pun. PNG foto bisa lewat batas; turunkan
+     * kedalaman warna (posterize) bertahap.
      */
     fun encodeTrayPng(src: Bitmap): ByteArray? {
         val scaled = Bitmap.createScaledBitmap(src, WaSpec.TRAY_PX, WaSpec.TRAY_PX, true)
@@ -386,7 +388,7 @@ object ImageOps {
             val bos = ByteArrayOutputStream()
             if (!candidate.compress(Bitmap.CompressFormat.PNG, 100, bos)) continue
             val bytes = bos.toByteArray()
-            if (bytes.size <= WaSpec.TRAY_MAX_BYTES) return bytes
+            if (bytes.size <= WaSpec.TRAY_ENCODE_MAX_BYTES) return bytes
         }
         return null
     }

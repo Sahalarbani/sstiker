@@ -146,7 +146,7 @@ fun estimateAudioBytes(bitRateBps: Int, durationMs: Long): Long {
  * - Opus -> remux ke .opus (muxer OGG hanya API >= 29), di bawah itu
  *   transcode AAC
  * - codec lain (MP3, Vorbis, AMR, AC3, ...) -> transcode AAC mono 64kbps
- * - bitrate sangat tinggi sampai perkiraan hasil > 950KB (batas WA 1MB)
+ * - bitrate sangat tinggi sampai perkiraan hasil > 950.000 byte (batas WA 1.000.000)
  *   -> transcode AAC supaya hasil tetap lolos validateSound
  */
 fun decideAudioPlan(

@@ -63,7 +63,7 @@ fun planFrames(
 
 /**
  * Lewati frame dengan stride: frame terpilih menyerap durasi frame yang
- * dilewati sesudahnya, total durasi tetap sama. Untuk encode <=500KB.
+ * dilewati sesudahnya, total durasi tetap sama. Untuk encode <=499.000 byte.
  */
 fun applyStride(plan: List<FramePlan>, stride: Int): List<FramePlan> {
     if (stride <= 1 || plan.size <= 2) return plan
@@ -89,7 +89,7 @@ fun applyStride(plan: List<FramePlan>, stride: Int): List<FramePlan> {
 data class EncodeAttempt(val quality: Int, val stride: Int)
 
 /**
- * Urutan percobaan encode animated WebP sampai <=500KB: turunkan kualitas
+ * Urutan percobaan encode animated WebP sampai <=499.000 byte: turunkan kualitas
  * dulu (frame utuh), lalu lewati frame. Murni, di-unit-test.
  */
 fun encodeAttempts(frameCount: Int): List<EncodeAttempt> {

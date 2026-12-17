@@ -234,7 +234,8 @@ object AnimEngine {
     )
 
     /**
-     * Encode frame 512x512 jadi animated WebP <=500KB: loop kualitas lalu
+     * Encode frame 512x512 jadi animated WebP <=499.000 byte (target aman,
+     * batas WA 500.000): loop kualitas lalu
      * frame-skip (durasi frame terlewat digabung). Hasil diverifikasi parse
      * ulang (canvas, frame, durasi <=10dtk). Null = gagal jujur.
      */
@@ -264,7 +265,7 @@ object AnimEngine {
                 WaSpec.STICKER_PX, WaSpec.STICKER_PX,
                 staticFrames, selected.map { it.durationMs }, loopCount = 0,
             ) ?: continue
-            if (muxed.size > WaSpec.ANIM_MAX_BYTES) continue
+            if (!fitsAnimLimit(muxed.size)) continue
             val info = WebPAnim.parseInfo(muxed) ?: continue
             if (info.width != WaSpec.STICKER_PX || info.height != WaSpec.STICKER_PX) continue
             if (info.frameCount != selected.size) continue

@@ -8,14 +8,22 @@ import java.io.File
 
 data class SoundInfo(val extension: String, val sizeBytes: Long, val durationMs: Long)
 
-/** Validasi suara murni dari metadata: null = lolos. Di-unit-test. */
-fun validateSound(extension: String, sizeBytes: Long, durationMs: Long): String? {
+/**
+ * Validasi suara murni dari metadata: null = lolos. Di-unit-test.
+ * [maxBytes] default batas resmi WA (1.000.000 byte) untuk file impor
+ * dan validasi sebelum Tambah; suara hasil encode video memakai target
+ * aman 999.000 byte supaya tidak mepet batas.
+ */
+fun validateSound(
+    extension: String, sizeBytes: Long, durationMs: Long,
+    maxBytes: Int = WaSpec.SOUND_MAX_BYTES,
+): String? {
     if (extension != "opus" && extension != "m4a") {
         return "Format harus .opus atau .m4a (yang dipilih .$extension)."
     }
     if (sizeBytes <= 0) return "File suara kosong."
-    if (sizeBytes > WaSpec.SOUND_MAX_BYTES) {
-        return "Suara ${formatBytes(sizeBytes)}, batas WhatsApp 1 MB."
+    if (sizeBytes > maxBytes) {
+        return "Suara $sizeBytes byte, batas WhatsApp ${WaSpec.SOUND_MAX_BYTES} byte."
     }
     if (durationMs <= 0) return "Durasi suara tidak terbaca; file mungkin rusak."
     if (durationMs > WaSpec.SOUND_MAX_MS) {
@@ -40,7 +48,7 @@ object SoundOps {
 
     /**
      * Import file audio: cek ekstensi = format asli (mime dari retriever),
-     * ukuran <=1MB, durasi <=10 detik. Sukses: file tersalin ke [destDir]
+     * ukuran <=1.000.000 byte, durasi <=10 detik. Sukses: file tersalin ke [destDir]
      * sebagai sound_<stickerId>.<ext>. Gagal: IllegalStateException jujur.
      */
     fun importSound(context: Context, uri: Uri, destDir: File, stickerId: String): SoundInfo {
@@ -89,7 +97,7 @@ object SoundOps {
                     if (total > WaSpec.SOUND_MAX_BYTES) {
                         tmp.delete()
                         throw IllegalStateException(
-                            "Suara lebih dari 1 MB, batas WhatsApp 1 MB."
+                            "Suara lebih dari ${WaSpec.SOUND_MAX_BYTES} byte, batas WhatsApp ${WaSpec.SOUND_MAX_BYTES} byte."
                         )
                     }
                     output.write(buffer, 0, read)

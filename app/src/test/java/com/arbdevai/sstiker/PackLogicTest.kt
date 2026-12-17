@@ -130,8 +130,11 @@ class PackLogicTest {
         assertEquals(steps.sortedDescending(), steps)
         assertTrue(steps.first() >= 80)
         assertEquals(0, steps.last())
-        assertTrue(fitsStickerLimit(100 * 1024))
-        assertFalse(fitsStickerLimit(100 * 1024 + 1))
+        // Target encode aman 99.000 byte (batas resmi WA 100.000 desimal).
+        assertTrue(fitsStickerLimit(99_000))
+        assertFalse(fitsStickerLimit(99_001))
+        assertFalse(fitsStickerLimit(100_000))
+        assertFalse(fitsStickerLimit(100 * 1024))
         assertFalse(fitsStickerLimit(0))
     }
 
@@ -184,5 +187,106 @@ class PackLogicTest {
             decodeErrorMessage(DecodeErrorKind.TERLALU_BESAR, "image/jpeg")
                 .contains("32 MB")
         )
+    }
+
+    @Test
+    fun batasByteDesimalWhatsApp() {
+        // Batas resmi byte desimal, bukan kelipatan 1024 (bug v1.3.5:
+        // stiker animasi 508.156 byte lolos batas lama 512.000 lalu
+        // ditolak WhatsApp).
+        assertEquals(100_000, WaSpec.STICKER_MAX_BYTES)
+        assertEquals(500_000, WaSpec.ANIM_MAX_BYTES)
+        assertEquals(50_000, WaSpec.TRAY_MAX_BYTES)
+        assertEquals(1_000_000, WaSpec.SOUND_MAX_BYTES)
+        // Target encode margin aman 1.000 byte di bawah batas resmi.
+        assertEquals(99_000, WaSpec.STICKER_ENCODE_MAX_BYTES)
+        assertEquals(499_000, WaSpec.ANIM_ENCODE_MAX_BYTES)
+        assertEquals(49_000, WaSpec.TRAY_ENCODE_MAX_BYTES)
+        assertEquals(999_000, WaSpec.SOUND_ENCODE_MAX_BYTES)
+        assertEquals(500_000, stickerSizeLimit(true))
+        assertEquals(100_000, stickerSizeLimit(false))
+        assertEquals(499_000, stickerEncodeLimit(true))
+        assertEquals(99_000, stickerEncodeLimit(false))
+        // Encode animasi: 499.000 lolos, 499.001 dan kasus user 508.156 tidak.
+        assertTrue(fitsAnimLimit(499_000))
+        assertFalse(fitsAnimLimit(499_001))
+        assertFalse(fitsAnimLimit(508_156))
+        assertFalse(fitsAnimLimit(0))
+    }
+
+    @Test
+    fun validasiKegedeanMenyebutNomorUkuranBatas() {
+        val pack = StickerPack(
+            id = "p", name = "Anim", publisher = "Saya", animated = true,
+            stickers = mutableListOf(
+                StickerItem("a", "a.webp", 10_000, animated = true, frameCount = 3, durationMs = 300),
+                StickerItem("b", "b.webp", 508_156, animated = true, frameCount = 3, durationMs = 300),
+                StickerItem("c", "c.webp", 10_000, animated = true, frameCount = 3, durationMs = 300),
+            ),
+        )
+        // Ukuran file aktual 508.156 (kasus user) harus diblokir sebelum intent.
+        val error = validatePackContents(pack, listOf(10_000, 508_156, 10_000))
+        assertNotNull(error)
+        assertTrue(error!!.contains("Stiker 2"))
+        assertTrue(error.contains("508156"))
+        assertTrue(error.contains("500000"))
+        assertTrue(error.contains("Perkecil"))
+        // Tepat batas resmi lolos, satu byte di atasnya tidak.
+        assertNull(validatePackContents(pack, listOf(10_000, 500_000, 10_000)))
+        assertNotNull(validatePackContents(pack, listOf(10_000, 500_001, 10_000)))
+        assertNull(validatePackContents(pack, listOf(10_000, 499_000, 10_000)))
+        // Badge Kegedean dari ukuran aktual, bukan metadata.
+        assertEquals(
+            listOf(1),
+            oversizeStickerIndices(pack, listOf(10_000, 508_156, 10_000)),
+        )
+        assertEquals(
+            emptyList<Int>(),
+            oversizeStickerIndices(pack, listOf(10_000, 500_000, -1)),
+        )
+        // Statis: 100.000 lolos, 100.001 dan 102.400 (100*1024 lama) tidak.
+        val staticPack = StickerPack(
+            id = "s", name = "Statis", publisher = "Saya", animated = false,
+            stickers = mutableListOf(
+                StickerItem("a", "a.webp", 10_000),
+                StickerItem("b", "b.webp", 10_000),
+                StickerItem("c", "c.webp", 10_000),
+            ),
+        )
+        assertNull(validatePackContents(staticPack, listOf(100_000, 10_000, 10_000)))
+        val staticError = validatePackContents(staticPack, listOf(10_000, 100_001, 10_000))
+        assertNotNull(staticError)
+        assertTrue(staticError!!.contains("Stiker 2"))
+        assertTrue(staticError.contains("100001"))
+        assertTrue(staticError.contains("100000"))
+        assertNotNull(validatePackContents(staticPack, listOf(102_400, 10_000, 10_000)))
+    }
+
+    @Test
+    fun validasiSuaraBatasByteDesimal() {
+        assertNull(validateSound("opus", 1_000_000, 5_000))
+        assertNotNull(validateSound("opus", 1_000_001, 5_000))
+        assertNotNull(validateSound("opus", 1024L * 1024, 5_000))
+        // Suara hasil encode video: target aman 999.000.
+        assertNull(validateSound("m4a", 999_000, 5_000, WaSpec.SOUND_ENCODE_MAX_BYTES))
+        assertNotNull(validateSound("m4a", 999_001, 5_000, WaSpec.SOUND_ENCODE_MAX_BYTES))
+    }
+
+    @Test
+    fun pangkasLogDebug() {
+        val many = (1..300).joinToString("\n") { "baris $it" } + "\n"
+        val trimmed = trimDebugLog(many)
+        val lines = trimmed.trimEnd('\n').split("\n")
+        assertEquals(DEBUG_LOG_MAX_LINES, lines.size)
+        assertEquals("baris 101", lines.first())
+        assertEquals("baris 300", lines.last())
+        // Batas byte: baris panjang dipangkas dari depan, utuh per baris.
+        val long = (1..50).joinToString("\n") { "x".repeat(2000) + it } + "\n"
+        val trimmedLong = trimDebugLog(long)
+        assertTrue(trimmedLong.toByteArray(Charsets.UTF_8).size <= DEBUG_LOG_MAX_BYTES)
+        assertTrue(trimmedLong.trimEnd('\n').endsWith("50"))
+        // Log pendek tidak berubah; kosong tetap kosong.
+        assertEquals("a\nb\n", trimDebugLog("a\nb\n"))
+        assertEquals("", trimDebugLog(""))
     }
 }

@@ -5,21 +5,38 @@ import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 
-// Batas resmi WhatsApp (github.com/WhatsApp/stickers, README Android).
+/**
+ * Batas resmi WhatsApp (github.com/WhatsApp/stickers, README Android)
+ * dalam BYTE DESIMAL: statis 100.000, animasi 500.000, tray 50.000,
+ * suara 1.000.000. BUKAN kelipatan 1024 — bug v1.3.5: batas lama
+ * 500*1024=512.000 meloloskan stiker animasi 508.156 byte yang lalu
+ * ditolak WhatsApp (handleStickerPackPreviewResult/failed).
+ *
+ * *_MAX_BYTES = batas resmi, dipakai validasi sebelum Tambah ke WA dan
+ * badge Kegedean. *_ENCODE_MAX_BYTES = target encode Sstiker dengan
+ * margin aman 1.000 byte di bawah batas resmi, dipakai semua jalur
+ * encode (statis, animasi, tray, suara hasil video) supaya hasil baru
+ * tidak pernah mepet/ditolak. File lama yang masih di bawah batas resmi
+ * tetap sah dan tidak dipaksa diperkecil.
+ */
 object WaSpec {
     const val STICKER_PX = 512
-    const val STICKER_MAX_BYTES = 100 * 1024
-    const val ANIM_MAX_BYTES = 500 * 1024
+    const val STICKER_MAX_BYTES = 100_000
+    const val STICKER_ENCODE_MAX_BYTES = 99_000
+    const val ANIM_MAX_BYTES = 500_000
+    const val ANIM_ENCODE_MAX_BYTES = 499_000
     const val ANIM_MAX_MS = 10_000
     const val ANIM_MIN_FRAME_MS = 8
     const val TRAY_PX = 96
-    const val TRAY_MAX_BYTES = 50 * 1024
+    const val TRAY_MAX_BYTES = 50_000
+    const val TRAY_ENCODE_MAX_BYTES = 49_000
     const val PACK_MIN = 3
     const val PACK_MAX = 30
     const val APP_PACKS_MAX = 10
     const val NAME_MAX = 128
     const val EMOJI_MAX = 3
-    const val SOUND_MAX_BYTES = 1024 * 1024
+    const val SOUND_MAX_BYTES = 1_000_000
+    const val SOUND_ENCODE_MAX_BYTES = 999_000
     const val SOUND_MAX_MS = 10_000L
     const val AUTHORITY = "com.arbdevai.sstiker.stickercontentprovider"
     const val SOUND_MIN_WA = "2.26.48.10"
@@ -73,9 +90,26 @@ fun validatePackForWhatsApp(name: String, publisher: String, stickerCount: Int):
     return null
 }
 
-/** Batas ukuran file stiker menurut jenis paket. */
+/** Batas resmi ukuran file stiker menurut jenis paket (validasi WA). */
 fun stickerSizeLimit(animated: Boolean): Int =
     if (animated) WaSpec.ANIM_MAX_BYTES else WaSpec.STICKER_MAX_BYTES
+
+/** Target encode stiker baru/perkecil: margin aman di bawah batas resmi. */
+fun stickerEncodeLimit(animated: Boolean): Int =
+    if (animated) WaSpec.ANIM_ENCODE_MAX_BYTES else WaSpec.STICKER_ENCODE_MAX_BYTES
+
+/**
+ * Indeks stiker yang ukuran file AKTUALnya melebihi batas resmi paket
+ * (badge Kegedean di grid). [fileSizes] sejajar urutan stiker; ukuran
+ * <=0 (file hilang) bukan kegedean, itu urusan validasi isi.
+ */
+fun oversizeStickerIndices(pack: StickerPack, fileSizes: List<Long>): List<Int> {
+    val limit = stickerSizeLimit(pack.animated)
+    return pack.stickers.indices.filter { i ->
+        val size = fileSizes.getOrElse(i) { -1L }
+        size > limit
+    }
+}
 
 /**
  * Validasi isi paket animasi/statis sebelum tambah ke WhatsApp:
@@ -86,15 +120,22 @@ fun validatePackContents(pack: StickerPack, fileSizes: List<Long>): String? {
     val limit = stickerSizeLimit(pack.animated)
     for ((i, st) in pack.stickers.withIndex()) {
         if (st.animated != pack.animated) {
-            return "Paket tercampur stiker statis dan animasi. WhatsApp mewajibkan satu paket satu jenis; pisahkan ke paket lain."
+            return "Stiker ${i + 1} jenisnya beda dari paketnya. Paket tercampur " +
+                "stiker statis dan animasi; WhatsApp mewajibkan satu paket satu " +
+                "jenis, pisahkan ke paket lain."
         }
         val size = fileSizes.getOrElse(i) { -1L }
-        if (size <= 0) return "Ada file stiker yang hilang. Edit ulang atau hapus stiker itu."
+        if (size <= 0) {
+            return "Stiker ${i + 1}: file-nya hilang. Edit ulang atau hapus stiker itu."
+        }
         if (size > limit) {
-            return "Ada stiker ${formatBytes(size)}, melebihi batas ${formatBytes(limit.toLong())} untuk paket ${if (pack.animated) "animasi" else "statis"}. Edit ulang stiker itu."
+            return "Stiker ${i + 1} kegedean: $size byte, batas WhatsApp " +
+                "$limit byte untuk paket ${if (pack.animated) "animasi" else "statis"}. " +
+                "Ketuk stiker itu lalu pilih Perkecil, baru Tambah ke WhatsApp lagi."
         }
         if (pack.animated && (st.frameCount < 2 || st.durationMs !in 1..WaSpec.ANIM_MAX_MS)) {
-            return "Ada stiker animasi tidak valid (frame/durasi). Edit ulang stiker itu."
+            return "Stiker ${i + 1}: animasinya tidak valid " +
+                "(${st.frameCount} frame, ${st.durationMs} ms). Edit ulang stiker itu."
         }
     }
     return null
@@ -135,8 +176,13 @@ fun validatePackSounds(pack: StickerPack, checks: List<SoundFileCheck?>): String
 /** Urutan kualitas WebP yang dicoba sampai ukuran <= batas. Murni, di-unit-test. */
 fun webpQualitySteps(): List<Int> = listOf(90, 80, 70, 60, 50, 40, 32, 25, 18, 12, 8, 5, 2, 0)
 
-/** Keputusan loop kualitas: true bila ukuran sudah masuk batas. */
-fun fitsStickerLimit(sizeBytes: Int): Boolean = sizeBytes in 1..WaSpec.STICKER_MAX_BYTES
+/** Keputusan loop kualitas statis: true bila masuk target encode aman. */
+fun fitsStickerLimit(sizeBytes: Int): Boolean =
+    sizeBytes in 1..WaSpec.STICKER_ENCODE_MAX_BYTES
+
+/** Keputusan encode animasi: true bila masuk target encode aman. */
+fun fitsAnimLimit(sizeBytes: Int): Boolean =
+    sizeBytes in 1..WaSpec.ANIM_ENCODE_MAX_BYTES
 
 fun formatBytes(bytes: Long): String = when {
     bytes < 1024 -> "$bytes B"

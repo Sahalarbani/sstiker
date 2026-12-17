@@ -77,13 +77,16 @@ class AnimLogicTest {
             id = "p1", name = "Anim", publisher = "Saya", animated = true,
             stickers = mutableListOf(
                 StickerItem("a", "a.webp", 400_000, animated = true, frameCount = 10, durationMs = 1000),
-                StickerItem("b", "b.webp", 500 * 1024, animated = true, frameCount = 2, durationMs = 10_000),
+                StickerItem("b", "b.webp", 500_000, animated = true, frameCount = 2, durationMs = 10_000),
                 StickerItem("c", "c.webp", 10_000, animated = true, frameCount = 3, durationMs = 300),
             ),
         )
-        assertNull(validatePackContents(animPack, listOf(400_000, 500L * 1024, 10_000)))
-        // file animasi lewat 500KB ditolak
-        assertNotNull(validatePackContents(animPack, listOf(400_000, 500L * 1024 + 1, 10_000)))
+        assertNull(validatePackContents(animPack, listOf(400_000, 500_000, 10_000)))
+        // file animasi lewat batas resmi 500.000 byte ditolak,
+        // termasuk 508.156 byte kasus user dan 512.000 batas lama
+        assertNotNull(validatePackContents(animPack, listOf(400_000, 500_001, 10_000)))
+        assertNotNull(validatePackContents(animPack, listOf(400_000, 508_156, 10_000)))
+        assertNotNull(validatePackContents(animPack, listOf(400_000, 500L * 1024, 10_000)))
         // file hilang ditolak
         assertNotNull(validatePackContents(animPack, listOf(400_000, -1, 10_000)))
         // campur statis di paket animasi ditolak
@@ -96,7 +99,7 @@ class AnimLogicTest {
             ),
         )
         assertNotNull(validatePackContents(mixed, listOf(10_000, 10_000, 10_000)))
-        // paket statis: batas 100KB, bukan 500KB
+        // paket statis: batas 100.000 byte, bukan 500.000
         val staticPack = StickerPack(
             id = "p3", name = "Statis", publisher = "Saya", animated = false,
             stickers = mutableListOf(
@@ -106,8 +109,8 @@ class AnimLogicTest {
             ),
         )
         assertNotNull(validatePackContents(staticPack, listOf(150_000, 10_000, 10_000)))
-        assertEquals(500 * 1024, stickerSizeLimit(true))
-        assertEquals(100 * 1024, stickerSizeLimit(false))
+        assertEquals(500_000, stickerSizeLimit(true))
+        assertEquals(100_000, stickerSizeLimit(false))
     }
 
     @Test

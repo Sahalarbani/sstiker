@@ -536,7 +536,7 @@ fun VideoPrepScreen(
                                 } else {
                                     ""
                                 } +
-                                ". Hasil akhir animated WebP maks 500 KB; " +
+                                ". Hasil akhir animated WebP maks ${WaSpec.ANIM_MAX_BYTES} byte; " +
                                 "kualitas diturunkan otomatis bila terlalu besar.",
                             style = MaterialTheme.typography.bodySmall,
                             color = Tok.Muted,
@@ -562,7 +562,7 @@ fun VideoPrepScreen(
                                 )
                                 Text(
                                     if (inf.hasAudio) {
-                                        "Suara rentang potongan yang sama, maks 1 MB. " +
+                                        "Suara rentang potongan yang sama, maks ${WaSpec.SOUND_MAX_BYTES} byte. " +
                                             "Mati = stiker tanpa suara."
                                     } else {
                                         "Video ini tidak punya track suara, " +

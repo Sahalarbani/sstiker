@@ -902,7 +902,7 @@ object VideoEngine {
      * trim (timeline dinormalisasi, pts negatif sah bukan EOS), lalu
      * rantai cadangan remux -> transcode -> decode timestamp sintesis,
      * tiap lapis log tahap + sebab. Hasil diverifikasi [validateSound]
-     * (<=1MB, <=10 detik) dan durasinya dibandingkan perkiraan pre-scan.
+     * (<=999.000 byte target aman, <=10 detik) dan durasinya dibandingkan perkiraan pre-scan.
      * Tanpa track audio = [VideoAudioResult.NoAudio]; nol sample di
      * rentang trim = error spesifik di awal. [onProgress] menerima
      * (msTerproses, msRentang). Blocking.
@@ -1049,7 +1049,7 @@ object VideoEngine {
                         written.durationMs
                     }
                     val validationError =
-                        validateSound(ext, sizeBytes, durationForValidate)
+                        validateSound(ext, sizeBytes, durationForValidate, WaSpec.SOUND_ENCODE_MAX_BYTES)
                     if (validationError != null) {
                         throw Fail(
                             VideoError(VideoErrorKind.AUDIO_GAGAL, validationError),

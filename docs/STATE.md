@@ -432,3 +432,38 @@
   rilis), string dialog baru ada di dex. Gerbang 3 prompt dijalankan
   sebelum push (review menemukan tombol Hapus bisa diketuk sebelum
   cek whitelist selesai, diperbaiki disabled + teks Mengecek).
+- 2026-12-18 BUG paket ditolak WA (handleStickerPackPreviewResult/
+  failed): stiker animasi user 508.156 byte lolos encoder lama karena
+  WaSpec memakai kelipatan 1024 (500*1024=512.000) padahal batas resmi
+  WA byte desimal 500.000. Terbukti dari code: validatePackContents
+  memang dipanggil startAdd dengan ukuran file aktual, tapi limit-nya
+  sama salahnya dan pesannya tidak menyebut nomor stiker, jadi tidak
+  ada yang memblokir sebelum intent. v1.3.6 (versionCode 13): WaSpec
+  batas resmi desimal statis 100.000/animasi 500.000/tray 50.000/
+  suara 1.000.000 byte untuk validasi+badge, target encode margin
+  aman 99.000/499.000/49.000/999.000 untuk semua jalur encode (statis
+  fitsStickerLimit, animasi fitsAnimLimit di encodeAnimated, tray
+  encodeTrayPng, suara hasil video validateSound maxBytes; suara
+  impor/rekam tetap boleh sampai batas resmi). Validasi sebelum
+  Tambah dari ukuran file aktual, pesan nomor stiker + ukuran byte +
+  batas + arahan Perkecil, Tambah diblokir; badge Kegedean merah di
+  grid (ukuran aktual) + peringatan nomor stiker + meta merah. Aksi
+  Perkecil di menu stiker kegedean (animasi decode frame WebP
+  tersimpan via AnimEngine.decodeAnimatedFile, statis decodeFile;
+  encode ulang target aman, tulis atomik tmp+backup+rename+rollback,
+  suara tidak disentuh, hash+ukuran+frame/durasi diperbarui,
+  image_data_version naik via onChanged/refreshTray + notifyChange
+  provider; stiker terhapus di tengah perkecil = file yatim
+  dibersihkan). Log debug: blokir/mulai/hasil Tambah ke WA
+  (target, resultCode, validation_error maks 200 char, ukuran tiap
+  stiker, batas, tray, versi) + perkecil ok/gagal; DebugLog pangkas
+  otomatis maks 200 baris/64KB terakhir di batas baris (trimDebugLog
+  murni); tombol Bersihkan log di Tentang sudah ada dan terlihat
+  (sebelah Bagikan log), teksnya diperbarui. Unit test batas:
+  508.156 gagal, 499.000/500.000 lolos validasi, 500.001 gagal,
+  statis 100.000/100.001/102.400, suara 1.000.000/1.000.001/999.000
+  encode, pesan menyebut nomor+ukuran+batas, badge indices, pangkas
+  log. Gerbang 3 prompt proyek kecil dijalankan sebelum push.
+  Belum terbukti di HP: update ke v1.3.6, badge Kegedean di stiker
+  508.156 byte, Perkecil berhasil <=499.000 byte + suara tetap,
+  Tambah ke WA diterima, log hasil tercatat.

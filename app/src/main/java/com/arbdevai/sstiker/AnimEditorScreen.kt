@@ -257,7 +257,7 @@ fun AnimEditorScreen(
             saveProgress = ""
             if (result == null) {
                 toast(
-                    "Gagal: animasi tidak bisa dikompres ke <=500 KB. " +
+                    "Gagal: animasi tidak bisa dikompres ke <=${WaSpec.ANIM_ENCODE_MAX_BYTES} byte. " +
                         "Pendekkan trim, kurangi detail, lalu Simpan lagi. " +
                         "Hasil edit tetap di editor."
                 )
@@ -584,7 +584,7 @@ fun AnimEditorScreen(
                 }
             }
             Text(
-                "Batas WhatsApp: animated WebP 512x512 maks 500 KB, maks 10 detik. " +
+                "Batas WhatsApp: animated WebP 512x512 maks ${WaSpec.ANIM_MAX_BYTES} byte, maks 10 detik. " +
                     "Kalau terlalu besar, kualitas diturunkan lalu frame dilewati " +
                     "otomatis saat Simpan.",
                 style = MaterialTheme.typography.bodySmall, color = Tok.Muted,

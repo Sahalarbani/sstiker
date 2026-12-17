@@ -11,16 +11,19 @@ Editor stiker WhatsApp tanpa iklan: buat paket stiker sendiri, edit di canvas
 - Stiker animasi dari GIF/WebP: pratinjau bergerak, trim, kecepatan 0.5-2x,
   hapus background + teks di semua frame (tanpa garis luar supaya tidak
   lag; garis luar ada di editor statis), export animated WebP
-  512x512 <=500KB maks 10 detik. Paket animasi terpisah dari paket statis
+  512x512 <=500.000 byte maks 10 detik. Paket animasi terpisah dari paket statis
   (aturan WhatsApp tidak boleh campur).
 - Editor: geser/zoom/putar, layer teks, hapus background (tongkat ajaib +
   kuas), garis luar stiker, gambar bebas, bentuk, filter, undo/redo.
-- Export otomatis tepat 512x512 WebP <=100KB; tray icon 96x96 PNG <=50KB.
+- Export otomatis tepat 512x512 WebP <=100.000 byte; tray icon 96x96 PNG
+  <=50.000 byte (batas WhatsApp byte desimal; encode Sstiker memakai margin
+  aman 1.000 byte di bawahnya). Stiker lama yang kegedean ditandai Kegedean
+  di grid dan bisa diperkecil dari menu stikernya tanpa kehilangan suara.
 - Tambah ke WhatsApp dan WhatsApp Business; status paket terbaca dari
   whitelist resmi WhatsApp.
 - Stiker dari video: potong maks 10 detik, 10/12/15 fps, suara asli video
   ikut dari rentang yang sama (saklar bisa dimatikan), lalu editor animasi.
-- Suara per stiker opsional (.opus/.m4a, maks 1MB/10 detik; dari video,
+- Suara per stiker opsional (.opus/.m4a, maks 1.000.000 byte/10 detik; dari video,
   import, atau rekam). Badge suara di thumbnail, validasi suara sebelum
   tambah ke WhatsApp, duplikat stiker menyalin suaranya.
   Dokumen resmi WhatsApp menyebut suara paket butuh WhatsApp 2.26.48.10 ke
@@ -110,3 +113,15 @@ dulu di WhatsApp lewat panel stiker > Kelola, baru di Sstiker) dengan
 tombol Buka WhatsApp. Sebelum dan sesudah paket dihapus, Sstiker
 memberi tahu WhatsApp lewat notifikasi perubahan data provider supaya
 tray membaca ulang.
+
+## v1.3.6
+
+Perbaikan batas ukuran byte desimal: batas WhatsApp ternyata 500.000 byte
+untuk animasi (bukan 500x1024=512.000), jadi stiker 508.156 byte yang
+sebelumnya lolos encoder ditolak WhatsApp. Sekarang batas resmi
+100.000/500.000/50.000/1.000.000 byte dipakai validasi, encode memakai
+target aman 99.000/499.000/49.000/999.000 byte, stiker kegedean ditandai
+Kegedean di grid, Tambah ke WhatsApp diblokir dengan nomor + ukuran +
+batas, dan menu stiker punya aksi Perkecil (encode ulang frame tersimpan,
+suara tetap). Log debug mencatat hasil/blokir Tambah ke WhatsApp dan
+dipangkas otomatis ke 200 baris terakhir.
