@@ -126,5 +126,5 @@ batas, dan menu stiker punya aksi Perkecil (encode ulang frame tersimpan,
 suara tetap). Log debug mencatat hasil/blokir Tambah ke WhatsApp dan
 dipangkas otomatis ke 200 baris terakhir. Layar proses penuh saat ekstrak
 video/encode animasi/perkecil: cincin progres kotak membulat mulai dari
-pojok atas kanan, persentase besar di dalam kotak, tahap nyata, dan
+pojok kiri atas, persentase besar di dalam kotak, tahap nyata, dan
 strip frame menyala bergantian.

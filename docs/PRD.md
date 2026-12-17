@@ -208,8 +208,8 @@ panjang.
 13. Layar proses v1.3.6 (desain final terkunci user): layar penuh
     Gelap Premium saat ekstrak video, encode simpan animasi, dan
     Perkecil. Cincin progres kotak membulat besar di tengah, garis
-    hijau WA mulai pojok atas kanan searah jarum jam, ujung menyatu
-    di pojok atas kanan saat 100% (Canvas PathMeasure/getSegment,
+    hijau WA mulai pojok kiri atas searah jarum jam, ujung menyatu
+    di pojok kiri atas saat 100% (Canvas PathMeasure/getSegment,
     StrokeCap.Round), persentase besar di dalam kotak, teks tahap
     nyata + strip frame menyala bergantian di bawahnya. Persen dari
     pekerjaan nyata per rentang tahap, bukan persen palsu. Tanpa

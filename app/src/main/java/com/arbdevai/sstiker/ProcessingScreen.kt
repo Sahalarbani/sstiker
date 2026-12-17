@@ -39,9 +39,9 @@ import kotlin.math.roundToInt
 /**
  * Layar proses penuh desain FINAL terkunci user v1.3.6: Gelap Premium,
  * cincin progres KOTAK membulat besar di tengah, garis hijau WA berjalan
- * mengelilingi kotak MULAI DARI POJOK ATAS KANAN searah jarum jam (mata
- * manusia terbiasa begitu, kata user) dan ujungnya bertemu menyatu di
- * pojok atas kanan saat 100%. Persentase besar di dalam kotak, di
+ * mengelilingi kotak MULAI DARI POJOK KIRI ATAS searah jarum jam dan
+ * ujungnya bertemu menyatu di pojok kiri atas saat 100%, tanpa titik
+ * penanda di ujung garis. Persentase besar di dalam kotak, di
  * bawahnya teks tahap nyata + strip frame menyala bergantian.
  * Tanpa maskot, tanpa equalizer (pilihan itu salah pencet, dibuang).
  *
@@ -128,9 +128,9 @@ fun ProcessingOverlay(
 
 /**
  * Cincin progres kotak membulat: track redup penuh, path progres hijau
- * WA mengikuti keliling kotak dari POJOK ATAS KANAN searah jarum jam,
+ * WA mengikuti keliling kotak dari POJOK KIRI ATAS searah jarum jam,
  * dipotong PathMeasure sesuai fraksi, ujung membulat bertemu menyatu
- * di pojok atas kanan saat 100%. Persentase besar di tengah kotak.
+ * di pojok kiri atas saat 100%, tanpa titik penanda di ujung garis. Persentase besar di tengah kotak.
  */
 @Composable
 private fun SquareProgressRing(fraction: Float?) {
@@ -161,19 +161,27 @@ private fun SquareProgressRing(fraction: Float?) {
             )
             val frac = animated.coerceIn(0f, 1f)
             if (frac > 0f) {
-                // Path keliling mulai tepat di pojok atas kanan (titik
-                // tengah busur sudutnya, -45 derajat), searah jarum jam,
+                // Path keliling mulai tepat di pojok kiri atas (titik
+                // tengah busur sudutnya, -135 derajat), searah jarum jam,
                 // berakhir kembali di titik yang sama (ujung menyatu
-                // di pojok atas kanan saat 100%).
+                // di pojok kiri atas saat 100%).
                 val cornerRect = Rect(
-                    rect.right - 2 * radius, rect.top,
-                    rect.right, rect.top + 2 * radius,
+                    rect.left, rect.top,
+                    rect.left + 2 * radius, rect.top + 2 * radius,
                 )
-                val startX = cornerRect.center.x + radius * 0.7071f
+                val startX = cornerRect.center.x - radius * 0.7071f
                 val startY = cornerRect.center.y - radius * 0.7071f
                 val path = Path().apply {
                     moveTo(startX, startY)
-                    arcTo(cornerRect, -45f, 45f, false)
+                    arcTo(cornerRect, -135f, 45f, false)
+                    lineTo(rect.right - radius, rect.top)
+                    arcTo(
+                        Rect(
+                            rect.right - 2 * radius, rect.top,
+                            rect.right, rect.top + 2 * radius,
+                        ),
+                        -90f, 90f, false,
+                    )
                     lineTo(rect.right, rect.bottom - radius)
                     arcTo(
                         Rect(
@@ -191,15 +199,7 @@ private fun SquareProgressRing(fraction: Float?) {
                         90f, 90f, false,
                     )
                     lineTo(rect.left, rect.top + radius)
-                    arcTo(
-                        Rect(
-                            rect.left, rect.top,
-                            rect.left + 2 * radius, rect.top + 2 * radius,
-                        ),
-                        180f, 90f, false,
-                    )
-                    lineTo(rect.right - radius, rect.top)
-                    arcTo(cornerRect, -90f, 45f, false)
+                    arcTo(cornerRect, 180f, 45f, false)
                 }
                 val measure = PathMeasure()
                 measure.setPath(path, false)

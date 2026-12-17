@@ -472,8 +472,8 @@
   Premium saat ekstrak video (salin/frame/suara), simpan/encode
   animasi, dan Perkecil. Cincin progres KOTAK membulat besar di
   tengah (ProcessingScreen.kt, Canvas PathMeasure/getSegment,
-  StrokeCap.Round), garis hijau WA mulai dari POJOK ATAS KANAN searah
-  jarum jam, ujung bertemu menyatu di pojok atas kanan saat 100%,
+  StrokeCap.Round), garis hijau WA mulai dari POJOK KIRI ATAS searah
+  jarum jam, ujung bertemu menyatu di pojok kiri atas saat 100%,
   persentase besar di dalam kotak, teks tahap + detail angka nyata di
   bawahnya (byte tersalin/total, frame selesai/total, suara dtk,
   percobaan encode x/total + target maks 500.000 byte), strip frame
@@ -489,4 +489,4 @@
   ProcessingLogicTest fraksi tahap/render/encode/persen. Belum
   terbukti di HP: kelancaran animasi strip/cincin di Helio G35,
   rasa layar proses saat ekstrak+encode asli, ujung cincin menyatu
-  persis di pojok atas kanan pada 100%.
+  persis di pojok kiri atas pada 100%.
