@@ -490,3 +490,15 @@
   terbukti di HP: kelancaran animasi strip/cincin di Helio G35,
   rasa layar proses saat ekstrak+encode asli, ujung cincin menyatu
   persis di pojok kiri atas pada 100%.
+- 2026-12-18 GERAK CINCIN KOTAK (aturan psikologi desain user):
+  tujuan garis selalu progres asli, easing hanya mengatur perjalanan
+  (creepDisplayed murni + unit test): pendekatan eksponensial
+  asimtotik cepat di awal tahap, melambat halus menjelang titik
+  tahap berikutnya, dorongan cepat kecil (tau 90ms vs 260ms) saat
+  loncakan tahap berganti, garis monoton tidak pernah mundur, saat
+  proses berat merayap mendekati cap dari bawah tanpa menyentuh/
+  melewati progres asli yang diketahui, tujuan 100% disentuh persis
+  supaya ujung menyatu di pojok kiri atas. Kepala garis glow
+  berdenyut halus (radial gradient di ujung garis, bukan titik
+  penanda terpisah), persen angka floor nilai tampil naik satu-satu.
+  Kelancaran gerak di Helio G35 belum terbukti sampai tes HP.

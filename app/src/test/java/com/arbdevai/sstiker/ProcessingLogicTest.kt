@@ -1,6 +1,7 @@
 package com.arbdevai.sstiker
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProcessingLogicTest {
@@ -32,11 +33,39 @@ class ProcessingLogicTest {
     }
 
     @Test
-    fun teksPersenDijepit() {
+    fun teksPersenFloorDijepit() {
         assertEquals("0%", percentText(0f))
         assertEquals("50%", percentText(0.5f))
+        // Floor: 99,9% tampil 99% sampai garis benar-benar menyentuh 100%.
+        assertEquals("99%", percentText(0.999f))
         assertEquals("100%", percentText(1f))
         assertEquals("100%", percentText(1.5f))
         assertEquals("0%", percentText(-0.2f))
+    }
+
+    @Test
+    fun gerakCincinMengejarAsliTanpaMelewati() {
+        // Cepat di awal: satu frame 16ms menutup sebagian jarak.
+        val step1 = creepDisplayed(0f, 0.5f, 16)
+        assertTrue(step1 > 0f && step1 < 0.5f)
+        // Melambat menjelang tujuan: langkah dekat tujuan lebih kecil.
+        val nearStep = creepDisplayed(0.49f, 0.5f, 16) - 0.49f
+        assertTrue(nearStep < step1)
+        // Merayap asimtotik: lama pun tidak menyentuh/melewati tujuan
+        // sebelum progres asli bergerak, dan tidak pernah mundur.
+        var shown = 0f
+        repeat(600) { shown = creepDisplayed(shown, 0.5f, 16) }
+        assertTrue(shown < 0.5f)
+        assertTrue(shown > 0.49f)
+        assertEquals(shown, creepDisplayed(shown, 0.4f, 16), 0.0001f)
+        // Dorongan tahap berganti lebih cepat dari gerak biasa.
+        assertTrue(
+            creepDisplayed(0f, 0.8f, 16, boost = true) >
+                creepDisplayed(0f, 0.8f, 16, boost = false),
+        )
+        // Tujuan 100% akhirnya disentuh persis (ujung menyatu).
+        var done = 0.9f
+        repeat(600) { done = creepDisplayed(done, 1f, 16) }
+        assertEquals(1f, done, 0.0001f)
     }
 }
