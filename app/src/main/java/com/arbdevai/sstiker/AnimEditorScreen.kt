@@ -269,7 +269,7 @@ fun AnimEditorScreen(
             saving = false
             saveStage = ""
             saveDetail = ""
-            saveFraction = 0f""
+            saveFraction = 0f
             if (result == null) {
                 toast(
                     "Gagal: animasi tidak bisa dikompres ke <=${WaSpec.ANIM_ENCODE_MAX_BYTES} byte. " +
