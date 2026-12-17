@@ -59,9 +59,9 @@ class PackLogicTest {
     @Test
     fun validasiSuara() {
         assertNull(validateSound("opus", 50_000, 3_000))
-        assertNull(validateSound("m4a", 1024 * 1024, 10_000))
+        assertNull(validateSound("m4a", 1_000_000, 10_000))
         assertNotNull(validateSound("mp3", 50_000, 3_000))
-        assertNotNull(validateSound("opus", 1024 * 1024 + 1, 3_000))
+        assertNotNull(validateSound("opus", 1_000_001, 3_000))
         assertNotNull(validateSound("m4a", 50_000, 10_001))
         assertNotNull(validateSound("opus", 0, 3_000))
     }

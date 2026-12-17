@@ -124,4 +124,7 @@ target aman 99.000/499.000/49.000/999.000 byte, stiker kegedean ditandai
 Kegedean di grid, Tambah ke WhatsApp diblokir dengan nomor + ukuran +
 batas, dan menu stiker punya aksi Perkecil (encode ulang frame tersimpan,
 suara tetap). Log debug mencatat hasil/blokir Tambah ke WhatsApp dan
-dipangkas otomatis ke 200 baris terakhir.
+dipangkas otomatis ke 200 baris terakhir. Layar proses penuh saat ekstrak
+video/encode animasi/perkecil: cincin progres kotak membulat mulai dari
+pojok atas kanan, persentase besar di dalam kotak, tahap nyata, dan
+strip frame menyala bergantian.

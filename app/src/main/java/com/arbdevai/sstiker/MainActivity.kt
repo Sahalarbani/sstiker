@@ -1467,6 +1467,9 @@ private fun PackDetailScreen(
     var duplicateIds by remember(pack.id) { mutableStateOf<Set<String>>(emptySet()) }
     var oversizeIds by remember(pack.id) { mutableStateOf<Set<String>>(emptySet()) }
     var shrinkingId by remember { mutableStateOf<String?>(null) }
+    var shrinkStage by remember { mutableStateOf("") }
+    var shrinkDetail by remember { mutableStateOf("") }
+    var shrinkFraction by remember { mutableStateOf<Float?>(null) }
     var waDuplicate by remember { mutableStateOf<Pair<String, String>?>(null) }
     var duplicateStickerWarn by remember { mutableStateOf<StickerItem?>(null) }
 
@@ -1758,6 +1761,7 @@ private fun PackDetailScreen(
         }
     }
 
+    Box(Modifier.fillMaxSize()) {
     Column(
         Modifier.fillMaxSize().padding(horizontal = Tok.Margin),
         verticalArrangement = Arrangement.spacedBy(Tok.Gap),
@@ -1914,13 +1918,6 @@ private fun PackDetailScreen(
                 color = Tok.Danger,
             )
         }
-        if (shrinkingId != null) {
-            Text(
-                "Memperkecil stiker, tunggu sebentar...",
-                style = MaterialTheme.typography.bodySmall,
-                color = Tok.Muted,
-            )
-        }
         if (duplicateIds.isNotEmpty()) {
             Text(
                 "Ada gambar duplikat di paket ini (tanda Duplikat). " +
@@ -2034,6 +2031,16 @@ private fun PackDetailScreen(
         }
     }
 
+    if (shrinkingId != null) {
+        ProcessingOverlay(
+            stage = shrinkStage,
+            detail = shrinkDetail,
+            fraction = shrinkFraction,
+            onCancel = null,
+        )
+    }
+    }
+
     if (showEditMeta) {
         PackMetaDialog(
             title = "Edit paket", initialName = pack.name, initialPublisher = pack.publisher,
@@ -2138,6 +2145,13 @@ private fun PackDetailScreen(
     fun shrinkSticker(sticker: StickerItem) {
         if (shrinkingId != null) return
         shrinkingId = sticker.id
+        shrinkStage = if (sticker.animated) {
+            "Membaca frame stiker"
+        } else {
+            "Memperkecil stiker"
+        }
+        shrinkDetail = "Target maks ${stickerEncodeLimit(sticker.animated)} byte"
+        shrinkFraction = if (sticker.animated) 0f else null
         val number = pack.stickers.indexOfFirst { it.id == sticker.id } + 1
         scope.launch {
             val outcome = withContext(Dispatchers.IO) {
@@ -2167,7 +2181,12 @@ private fun PackDetailScreen(
                         }
                         val encoded = AnimEngine.encodeAnimated(
                             frames512, source.durationsMs,
-                        ) ?: return@withContext null to
+                        ) { attempt, total ->
+                            shrinkStage = "Mengencode stiker animasi"
+                            shrinkDetail = "Percobaan $attempt dari $total · " +
+                                "target maks ${WaSpec.ANIM_MAX_BYTES} byte"
+                            shrinkFraction = encodeSaveFraction(attempt, total)
+                        } ?: return@withContext null to
                             "Stiker $number gagal diperkecil ke " +
                             "<=$encodeLimit byte. Edit ulang dengan trim " +
                             "lebih pendek atau frame lebih sedikit."
@@ -2255,6 +2274,9 @@ private fun PackDetailScreen(
                 }
             }
             shrinkingId = null
+            shrinkStage = ""
+            shrinkDetail = ""
+            shrinkFraction = null
             val (updated, message) = outcome
             if (updated != null) {
                 val idx = pack.stickers.indexOfFirst { it.id == sticker.id }

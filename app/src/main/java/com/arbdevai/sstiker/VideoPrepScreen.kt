@@ -30,7 +30,6 @@ import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -104,6 +103,7 @@ fun VideoPrepScreen(
     var preparedPlayer by remember(uri) { mutableStateOf<MediaPlayer?>(null) }
     var extracting by remember(uri) { mutableStateOf(false) }
     var stage by remember(uri) { mutableStateOf("") }
+    var stageDetail by remember(uri) { mutableStateOf("") }
     var progress by remember(uri) { mutableFloatStateOf(0f) }
     var audioFail by remember(uri) { mutableStateOf<Pair<AnimSource, String>?>(null) }
     val cancelFlag = remember(uri) { AtomicBoolean(false) }
@@ -184,7 +184,8 @@ fun VideoPrepScreen(
         cancelFlag.set(false)
         playing = false
         videoView?.pause()
-        stage = "Menyalin video..."
+        stage = "Menyalin video"
+        stageDetail = ""
         progress = 0f
         scope.launch {
             // Salin ke cache lokal dulu: ekstraksi frame+audio dari file
@@ -194,8 +195,15 @@ fun VideoPrepScreen(
                 VideoEngine.copyToCache(
                     context, uri,
                     onProgress = { copied, total ->
+                        stageDetail = if (total != null && total > 0) {
+                            "${formatBytes(copied)} dari ${formatBytes(total)}"
+                        } else {
+                            "${formatBytes(copied)} tersalin"
+                        }
                         if (total != null && total > 0) {
-                            progress = 0.1f * copied.toFloat() / total
+                            progress = stageFraction(
+                                0f, 0.1f, copied.toInt(), total.toInt(),
+                            )
                         }
                     },
                     isCancelled = { cancelFlag.get() },
@@ -215,18 +223,16 @@ fun VideoPrepScreen(
                 }
             }
             try {
-                stage = "Mengambil frame video..."
+                stage = "Mengambil frame video"
                 val framesResult = withContext(Dispatchers.IO) {
                     VideoEngine.extractFrames(
                         context, localFile, startMs, durationMs, fps,
                         onProgress = { done, total ->
-                            if (total > 0) {
-                                val frac = done.toFloat() / total
-                                progress = if (wantSound) {
-                                    0.1f + frac * 0.6f
-                                } else {
-                                    0.1f + frac * 0.9f
-                                }
+                            stageDetail = "Frame $done dari $total"
+                            progress = if (wantSound) {
+                                stageFraction(0.1f, 0.7f, done, total)
+                            } else {
+                                stageFraction(0.1f, 1f, done, total)
                             }
                         },
                         isCancelled = { cancelFlag.get() },
@@ -255,7 +261,7 @@ fun VideoPrepScreen(
                             )
                             return@launch
                         }
-                        stage = "Mengambil suara asli video..."
+                        stage = "Mengekstrak suara asli"
                         val stagingBase = File(
                             File(context.cacheDir, "video_audio").apply { mkdirs() },
                             "sound_" + newId(),
@@ -268,9 +274,9 @@ fun VideoPrepScreen(
                                 framesResult.trim.startMs, framesResult.trim.durationMs,
                                 stagingBase,
                                 onProgress = { done, total ->
-                                    if (total > 0) {
-                                        progress = 0.7f + 0.3f * done.toFloat() / total
-                                    }
+                                    stageDetail = "Suara ${fmtDtk(done / 1000f)} " +
+                                        "dari ${fmtDtk(total / 1000f)} dtk"
+                                    progress = stageFraction(0.7f, 1f, done, total)
                                 },
                                 isCancelled = { cancelFlag.get() },
                             )
@@ -299,6 +305,7 @@ fun VideoPrepScreen(
         }
     }
 
+    Box(Modifier.fillMaxSize()) {
     Column(
         Modifier.fillMaxSize().background(Tok.Bg)
             .padding(horizontal = Tok.Margin, vertical = Tok.Space12),
@@ -588,36 +595,24 @@ fun VideoPrepScreen(
                     }
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(Tok.GapS)) {
-                    if (extracting) {
-                        Text(
-                            stage,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Tok.Muted,
-                        )
-                        LinearProgressIndicator(
-                            progress = { progress.coerceIn(0f, 1f) },
-                            color = Tok.Accent,
-                            trackColor = Tok.Surface2,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        NeutralButton(
-                            text = "Batalkan",
-                            contentColor = Tok.Danger,
-                            onClick = { cancelFlag.set(true) },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    } else {
-                        PrimaryButton(
-                            text = "Lanjut ke editor",
-                            icon = Icons.Filled.Check,
-                            onClick = { startExtract() },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                }
+                PrimaryButton(
+                    text = "Lanjut ke editor",
+                    icon = Icons.Filled.Check,
+                    onClick = { startExtract() },
+                    enabled = !extracting,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
+    }
+    if (extracting) {
+        ProcessingOverlay(
+            stage = stage,
+            detail = stageDetail,
+            fraction = progress,
+            onCancel = { cancelFlag.set(true) },
+        )
+    }
     }
 
     audioFail?.let { (source, message) ->

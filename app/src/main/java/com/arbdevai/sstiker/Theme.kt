@@ -67,6 +67,11 @@ object Tok {
     val TraySize = 56.dp
     val TraySizeS = 48.dp
 
+    /** Layar proses: cincin kotak besar + strip frame. */
+    val ProcessingRing = 200.dp
+    val RingStroke = 10.dp
+    val FrameStripHeight = 18.dp
+
     /** Slider compact: thumb bulat 18, track tipis 4, tinggi baris 32. */
     val SliderThumb = 18.dp
     val SliderTrack = 4.dp
@@ -87,8 +92,10 @@ private val Scheme = darkColorScheme(
     error = Tok.Danger,
 )
 
-// Maksimal 6 level teks: 20 judul, 16 nama, 14 kuat, 14 isi, 12 meta, 11 kecil.
+// Maksimal 6 level teks UI: 20 judul, 16 nama, 14 kuat, 14 isi, 12 meta,
+// 11 kecil. displayMedium 40 khusus persentase besar layar proses.
 private val Type = Typography(
+    displayMedium = TextStyle(fontSize = 40.sp, fontWeight = FontWeight.Bold),
     headlineSmall = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.Bold),
     titleMedium = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
     titleSmall = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),

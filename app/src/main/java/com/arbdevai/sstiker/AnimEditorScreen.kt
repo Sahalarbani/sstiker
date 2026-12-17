@@ -135,7 +135,9 @@ fun AnimEditorScreen(
     var newText by remember { mutableStateOf("") }
     var textTick by remember { mutableIntStateOf(0) }
     var saving by remember { mutableStateOf(false) }
-    var saveProgress by remember { mutableStateOf("") }
+    var saveStage by remember { mutableStateOf("") }
+    var saveDetail by remember { mutableStateOf("") }
+    var saveFraction by remember { mutableFloatStateOf(0f) }
     var estimateBytes by remember { mutableStateOf<Long?>(null) }
     var canvasPx by remember { mutableIntStateOf(1) }
     // Preview dirender di Dispatchers.Default; frame sebelumnya tetap
@@ -242,19 +244,32 @@ fun AnimEditorScreen(
     fun save() {
         if (saving) return
         saving = true
+        saveStage = "Menyiapkan frame"
+        saveDetail = "Frame 0 dari ${plan.size} · target maks " +
+            "${WaSpec.ANIM_MAX_BYTES} byte"
+        saveFraction = 0f
         scope.launch {
             val result = withContext(Dispatchers.IO) {
-                val rendered = plan.map { p ->
+                val rendered = plan.mapIndexed { i, p ->
+                    saveDetail = "Frame ${i + 1} dari ${plan.size} · target " +
+                        "maks ${WaSpec.ANIM_MAX_BYTES} byte"
+                    saveFraction = renderSaveFraction(i, plan.size)
                     renderAnimFrame(source.frames[p.index], cover, mask, texts)
                 }
+                saveFraction = renderSaveFraction(plan.size, plan.size)
                 AnimEngine.encodeAnimated(
                     rendered, plan.map { it.durationMs },
                 ) { attempt, total ->
-                    saveProgress = "Mengencode percobaan $attempt/$total..."
+                    saveStage = "Mengencode stiker animasi"
+                    saveDetail = "Percobaan $attempt dari $total · target " +
+                        "maks ${WaSpec.ANIM_MAX_BYTES} byte"
+                    saveFraction = encodeSaveFraction(attempt, total)
                 }
             }
             saving = false
-            saveProgress = ""
+            saveStage = ""
+            saveDetail = ""
+            saveFraction = 0f""
             if (result == null) {
                 toast(
                     "Gagal: animasi tidak bisa dikompres ke <=${WaSpec.ANIM_ENCODE_MAX_BYTES} byte. " +
@@ -267,6 +282,7 @@ fun AnimEditorScreen(
         }
     }
 
+    Box(Modifier.fillMaxSize()) {
     Column(
         Modifier.fillMaxSize().background(Tok.Bg)
             .padding(horizontal = Tok.Margin, vertical = Tok.Space12),
@@ -592,12 +608,6 @@ fun AnimEditorScreen(
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(Tok.GapS)) {
-            if (saveProgress.isNotEmpty()) {
-                Text(
-                    saveProgress,
-                    style = MaterialTheme.typography.bodySmall, color = Tok.Muted,
-                )
-            }
             PrimaryButton(
                 text = if (saving) "Menyimpan..." else "Simpan stiker animasi",
                 onClick = { save() },
@@ -606,6 +616,15 @@ fun AnimEditorScreen(
                 enabled = !saving,
             )
         }
+    }
+    if (saving) {
+        ProcessingOverlay(
+            stage = saveStage,
+            detail = saveDetail,
+            fraction = saveFraction,
+            onCancel = null,
+        )
+    }
     }
 }
 

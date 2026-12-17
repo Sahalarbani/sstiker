@@ -467,3 +467,26 @@
   Belum terbukti di HP: update ke v1.3.6, badge Kegedean di stiker
   508.156 byte, Perkecil berhasil <=499.000 byte + suara tetap,
   Tambah ke WA diterima, log hasil tercatat.
+- 2026-12-18 LAYAR PROSES v1.3.6 (desain final terkunci user; pilihan
+  maskot/equalizer salah pencet, TIDAK dibangun): layar penuh Gelap
+  Premium saat ekstrak video (salin/frame/suara), simpan/encode
+  animasi, dan Perkecil. Cincin progres KOTAK membulat besar di
+  tengah (ProcessingScreen.kt, Canvas PathMeasure/getSegment,
+  StrokeCap.Round), garis hijau WA mulai dari POJOK ATAS KANAN searah
+  jarum jam, ujung bertemu menyatu di pojok atas kanan saat 100%,
+  persentase besar di dalam kotak, teks tahap + detail angka nyata di
+  bawahnya (byte tersalin/total, frame selesai/total, suara dtk,
+  percobaan encode x/total + target maks 500.000 byte), strip frame
+  12 kotak highlight berjalan bergantian. Persen nyata dipetakan per
+  rentang tahap (salin 0-10%, frame 10-70%/100%, suara 70-100%;
+  render frame 0-20%, percobaan encode 20-100% dari attempt-1 yang
+  sudah pasti selesai), tanpa persen palsu; perkecil statis tanpa
+  angka pasti menampilkan "…". Cancel ekstrak video tetap ada di
+  layar proses + Back; encode simpan/perkecil memang tidak punya
+  cancel sejak sebelumnya dan tidak dikarang. Animasi strip dibaca
+  di fase draw Canvas, cincin digambar ulang hanya saat fraksi
+  berubah, overlay hilang saat selesai/gagal/batal. Unit test
+  ProcessingLogicTest fraksi tahap/render/encode/persen. Belum
+  terbukti di HP: kelancaran animasi strip/cincin di Helio G35,
+  rasa layar proses saat ekstrak+encode asli, ujung cincin menyatu
+  persis di pojok atas kanan pada 100%.
