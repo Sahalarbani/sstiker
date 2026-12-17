@@ -213,11 +213,15 @@ object WaHelper {
      */
     fun notifyPackChanged(context: Context, packId: String) {
         val resolver = context.contentResolver
-        val base = Uri.Builder().scheme("content").authority(WaSpec.AUTHORITY)
+        fun providerUri(vararg segments: String): Uri {
+            val builder = Uri.Builder().scheme("content").authority(WaSpec.AUTHORITY)
+            for (segment in segments) builder.appendPath(segment)
+            return builder.build()
+        }
         val uris = listOf(
-            base.buildUpon().appendPath("metadata").build(),
-            base.buildUpon().appendPath("metadata").appendPath(packId).build(),
-            base.buildUpon().appendPath("stickers").appendPath(packId).build(),
+            providerUri("metadata"),
+            providerUri("metadata", packId),
+            providerUri("stickers", packId),
         )
         for (uri in uris) {
             try {
