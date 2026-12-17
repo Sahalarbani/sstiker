@@ -203,6 +203,44 @@ object WaHelper {
             putExtra("sticker_pack_name", pack.name)
         }
 
+    /**
+     * Beri tahu WhatsApp bahwa data paket berubah lewat notifyChange URI
+     * provider (metadata daftar, metadata paket, daftar stiker paket).
+     * Dipakai sebelum paket dihapus dari Sstiker (image_data_version sudah
+     * dinaikkan pemanggil) dan sesudahnya, supaya WA membaca ulang dan
+     * tray tidak menampilkan paket hantu. Tanpa root, tanpa intent karangan:
+     * API resmi memang tidak punya perintah hapus/segarkan paket.
+     */
+    fun notifyPackChanged(context: Context, packId: String) {
+        val resolver = context.contentResolver
+        val base = Uri.Builder().scheme("content").authority(WaSpec.AUTHORITY)
+        val uris = listOf(
+            base.buildUpon().appendPath("metadata").build(),
+            base.buildUpon().appendPath("metadata").appendPath(packId).build(),
+            base.buildUpon().appendPath("stickers").appendPath(packId).build(),
+        )
+        for (uri in uris) {
+            try {
+                resolver.notifyChange(uri, null)
+            } catch (e: Exception) {
+                // Notifikasi gagal tidak boleh menggagalkan penghapusan lokal.
+            }
+        }
+    }
+
+    /** Buka WhatsApp (atau Business) supaya user menghapus paket lewat Kelola. */
+    fun openWhatsApp(context: Context, business: Boolean): Boolean {
+        val pkg = if (business) PKG_W4B else PKG_WA
+        val intent = context.packageManager.getLaunchIntentForPackage(pkg) ?: return false
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return try {
+            context.startActivity(intent)
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
     /** Cek whitelist resmi: true=sudah ditambah, false=belum, null=tidak bisa dicek. */
     fun isWhitelisted(context: Context, packId: String, business: Boolean): Boolean? {
         val authority = if (business) {
@@ -227,4 +265,24 @@ object WaHelper {
             null
         }
     }
+}
+
+/** Keadaan paket di WhatsApp untuk alur hapus tanpa paket hantu. */
+enum class PackWaState { NOT_IN_WA, IN_WA, UNKNOWN }
+
+/**
+ * Tentukan peringatan hapus dari hasil whitelist WhatsApp + Business.
+ * null = aplikasi tidak terpasang ATAU tidak bisa dicek; pemanggil
+ * membedakan lewat [waInstalled]/[w4bInstalled] supaya paket yang belum
+ * pernah masuk WA tidak diperingatkan sia-sia, sedangkan keadaan yang
+ * benar-benar tidak diketahui tetap diperingatkan (lebih aman).
+ */
+fun packWaState(
+    waInstalled: Boolean, waWhitelisted: Boolean?,
+    w4bInstalled: Boolean, w4bWhitelisted: Boolean?,
+): PackWaState {
+    if (waWhitelisted == true || w4bWhitelisted == true) return PackWaState.IN_WA
+    val waKnownAbsent = !waInstalled || waWhitelisted == false
+    val w4bKnownAbsent = !w4bInstalled || w4bWhitelisted == false
+    return if (waKnownAbsent && w4bKnownAbsent) PackWaState.NOT_IN_WA else PackWaState.UNKNOWN
 }

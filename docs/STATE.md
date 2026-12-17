@@ -410,3 +410,17 @@
   perbaiki otomatis mempertahankan kucing bersuara + tambah ke WA
   tampil bersuara, dialog ganti saat simpan video/gambar yang sama,
   tetap keduanya, batal, duplikat stiker diperingatkan.
+- 2026-12-18 WA user naik ke 2.26.48.78 (APKMirror, WaEnhancer dukung
+  s.d. 2.26.48.xx): suara paket resmi TERBUKTI bunyi + terkirim normal
+  (paket tes 3 stiker kucing bersuara). Masalah baru terbukti: paket
+  yang dihapus tetap tampil di tray (paket hantu/kosong) sampai WA
+  force-stop + clear cache, dua kali kejadian. v1.3.5 anti paket
+  hantu TANPA root: dialog hapus cek whitelist WA+Business
+  (packWaState murni + unit test), peringatan urutan hapus + tombol
+  Buka WhatsApp hanya bila paket sudah masuk/tidak bisa dicek, paket
+  belum masuk tanpa peringatan; onDelete menaikkan image_data_version
+  + WaHelper.notifyPackChanged (metadata, metadata/<id>,
+  stickers/<id>) sebelum data dihapus dan notify lagi sesudahnya;
+  Bantuan ditambah bagian Menghapus paket. Tidak ada intent
+  segarkan/hapus resmi, jadi tidak dikarang. Belum terbukti di HP:
+  apakah notifyChange benar-benar menyembuhkan tray hantu.

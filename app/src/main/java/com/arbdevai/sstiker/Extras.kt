@@ -614,6 +614,18 @@ fun AboutScreen(onBack: () -> Unit, toast: (String) -> Unit) {
                 "perbaiki otomatis (yang bersuara/terbaru dipertahankan).",
         )
         AboutSection(
+            "Menghapus paket",
+            "Menghapus paket di Sstiker tidak menghapusnya di WhatsApp. " +
+                "Supaya paket tidak nyangkut sebagai paket kosong di tray, " +
+                "hapus dulu di WhatsApp lewat panel stiker > Kelola, baru " +
+                "hapus di Sstiker. Dialog hapus Sstiker mengingatkan urutan " +
+                "ini dan menyediakan tombol Buka WhatsApp bila paketnya " +
+                "sudah masuk WhatsApp. API resmi stiker tidak menyediakan " +
+                "perintah hapus/segarkan paket, jadi Sstiker memberi tahu " +
+                "WhatsApp lewat notifikasi perubahan data provider sebelum " +
+                "dan sesudah paket dihapus.",
+        )
+        AboutSection(
             "Yang belum ada",
             "Hapus background AI belum ada; itu roadmap berikutnya, bukan " +
                 "setengah jadi. Hapus background memakai tongkat ajaib + " +

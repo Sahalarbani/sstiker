@@ -100,3 +100,13 @@ suara lama ikut terhapus), tetap simpan keduanya, atau batal. Stiker
 duplikat ditandai di grid, dan Tambah ke WhatsApp menawarkan perbaiki
 otomatis untuk paket lama yang sudah terlanjur duplikat (yang
 bersuara/terbaru dipertahankan).
+
+## v1.3.5
+
+Anti paket hantu tanpa root: paket yang dihapus kadang tetap tampil
+kosong di tray WhatsApp. Dialog hapus sekarang mengecek apakah paket
+sudah masuk WhatsApp; bila sudah, diingatkan urutan yang benar (hapus
+dulu di WhatsApp lewat panel stiker > Kelola, baru di Sstiker) dengan
+tombol Buka WhatsApp. Sebelum dan sesudah paket dihapus, Sstiker
+memberi tahu WhatsApp lewat notifikasi perubahan data provider supaya
+tray membaca ulang.

@@ -164,3 +164,17 @@ panjang.
     pertahankan yang lebih baru; file yang dibuang ikut dihapus) atau
     lanjut apa adanya. Hash sama di paket lain tetap boleh. Pipeline
     audio video v1.3.3 tidak diubah. Rilis v1.3.4 versionCode 11.
+
+11. v1.3.5 anti paket hantu tanpa root (2026-12-18): bukti HP user WA
+    2.26.48.78, paket yang dihapus (dari WA maupun Sstiker) tetap tampil
+    di tray sampai WA force-stop + clear cache; suara paket resmi
+    terbukti bunyi di versi itu. API resmi tidak punya perintah
+    hapus/segarkan paket, jadi tanpa root: dialog hapus mengecek
+    whitelist WA+Business, paket yang sudah masuk (atau tidak bisa
+    dicek) diperingatkan urutan benar (hapus dulu di WA lewat panel
+    stiker > Kelola, baru di Sstiker) + tombol Buka WhatsApp; paket
+    belum masuk WA tanpa peringatan. Sebelum paket dihapus dari data
+    Sstiker, image_data_version naik + notifyChange URI provider
+    (metadata, metadata/<id>, stickers/<id>), sesudah terhapus notify
+    lagi supaya WA membaca ulang. Tidak ada tombol Segarkan WhatsApp
+    karangan dan tidak ada root. Rilis v1.3.5 versionCode 12.

@@ -206,10 +206,18 @@ fun AppRoot() {
                         screen = Screen.PackDetail(pack.id)
                     },
                     onDelete = { pack ->
+                        // Tanpa root cegah paket hantu di tray WA: naikkan
+                        // image_data_version + notifyChange sebelum data
+                        // hilang supaya WA membaca ulang, lalu notify lagi
+                        // sesudah paket tidak ada di provider.
+                        pack.imageDataVersion++
+                        persist()
+                        WaHelper.notifyPackChanged(context, pack.id)
                         packs.remove(pack)
                         store.deletePackFiles(pack.id)
                         persist()
-                        toast("Paket \"${pack.name}\" dihapus.")
+                        WaHelper.notifyPackChanged(context, pack.id)
+                        toast("Paket \"${pack.name}\" dihapus dari Sstiker.")
                     },
                     onDuplicate = { pack ->
                         scope.launch {
@@ -959,6 +967,7 @@ private fun PackListScreen(
 ) {
     var showCreate by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<StickerPack?>(null) }
+    val context = LocalContext.current
 
     Box(Modifier.fillMaxSize()) {
         Column(
@@ -1111,6 +1120,27 @@ private fun PackListScreen(
         )
     }
     deleteTarget?.let { pack ->
+        // Cek whitelist dulu: paket yang belum masuk WA tidak perlu
+        // peringatan urutan hapus; yang sudah masuk (atau tidak bisa
+        // dicek) diperingatkan supaya tidak jadi paket hantu di tray.
+        var waState by remember(pack.id) { mutableStateOf<PackWaState?>(null) }
+        LaunchedEffect(pack.id) {
+            waState = withContext(Dispatchers.IO) {
+                val waInstalled = WaHelper.isInstalled(context, WaHelper.PKG_WA)
+                val w4bInstalled = WaHelper.isInstalled(context, WaHelper.PKG_W4B)
+                packWaState(
+                    waInstalled = waInstalled,
+                    waWhitelisted = if (waInstalled) {
+                        WaHelper.isWhitelisted(context, pack.id, business = false)
+                    } else null,
+                    w4bInstalled = w4bInstalled,
+                    w4bWhitelisted = if (w4bInstalled) {
+                        WaHelper.isWhitelisted(context, pack.id, business = true)
+                    } else null,
+                )
+            }
+        }
+        val inWa = waState == PackWaState.IN_WA || waState == PackWaState.UNKNOWN
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
             shape = RoundedCornerShape(Tok.Radius),
@@ -1122,17 +1152,45 @@ private fun PackListScreen(
                 )
             },
             text = {
-                Text(
-                    "Paket \"${pack.name}\" dan ${pack.stickers.size} stikernya dihapus dari Sstiker. Paket yang sudah masuk WhatsApp tidak ikut terhapus di WhatsApp.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Tok.Muted,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(Tok.Gap)) {
+                    Text(
+                        "Paket \"${pack.name}\" dan ${pack.stickers.size} stikernya dihapus dari Sstiker.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Tok.Muted,
+                    )
+                    if (inWa) {
+                        Text(
+                            "Paket ini sudah masuk WhatsApp. Supaya tidak nyangkut " +
+                                "sebagai paket kosong di tray, hapus dulu di WhatsApp " +
+                                "lewat panel stiker > Kelola, baru hapus di sini. " +
+                                "Menghapus di Sstiker saja tidak menghapusnya di WhatsApp.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Tok.Muted,
+                        )
+                        NeutralButton(
+                            text = "Buka WhatsApp",
+                            height = Tok.ButtonHeightS,
+                            onClick = {
+                                if (!WaHelper.openWhatsApp(context, business = false) &&
+                                    !WaHelper.openWhatsApp(context, business = true)
+                                ) {
+                                    toast("WhatsApp tidak bisa dibuka dari sini.")
+                                }
+                            },
+                        )
+                    }
+                }
             },
             confirmButton = {
                 NeutralButton(
-                    text = "Hapus",
+                    text = when {
+                        waState == null -> "Mengecek WhatsApp..."
+                        inWa -> "Tetap hapus"
+                        else -> "Hapus"
+                    },
                     contentColor = Tok.Danger,
                     height = Tok.ButtonHeightS,
+                    enabled = waState != null,
                     onClick = { deleteTarget = null; onDelete(pack) },
                 )
             },
