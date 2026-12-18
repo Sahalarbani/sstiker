@@ -1467,6 +1467,7 @@ private fun PackDetailScreen(
     var duplicateIds by remember(pack.id) { mutableStateOf<Set<String>>(emptySet()) }
     var oversizeIds by remember(pack.id) { mutableStateOf<Set<String>>(emptySet()) }
     var shrinkingId by remember { mutableStateOf<String?>(null) }
+    var convertingSound by remember { mutableStateOf(false) }
     var shrinkStage by remember { mutableStateOf("") }
     var shrinkDetail by remember { mutableStateOf("") }
     var shrinkFraction by remember { mutableStateOf<Float?>(null) }
@@ -1627,6 +1628,21 @@ private fun PackDetailScreen(
         }
     }
 
+    // Ringkasan suara aktual per stiker untuk log [wa]:
+    // "1:opus/68157B/8059ms,2:-" (format/ukuran/durasi file di disk).
+    fun soundLogSummary(): String = pack.stickers.withIndex()
+        .joinToString(",") { (i, st) ->
+            val soundName = st.soundFileName
+            if (soundName == null) {
+                "${i + 1}:-"
+            } else {
+                val f = store.stickerFile(pack.id, soundName)
+                val ext = soundName.substringAfterLast('.', "?").lowercase()
+                val size = if (f.exists()) f.length() else -1L
+                "${i + 1}:$ext/${size}B/${st.soundDurationMs}ms"
+            }
+        }
+
     val addToWa = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -1641,6 +1657,7 @@ private fun PackDetailScreen(
             "hasil tambah resultCode=${result.resultCode} " +
                 "validation_error=${error?.take(200) ?: "-"} " +
                 "ukuran=[$sizes] batas=${stickerSizeLimit(pack.animated)} " +
+                "suara=[${soundLogSummary()}] " +
                 "animasi=${pack.animated} versi=${pack.imageDataVersion}",
         )
         if (result.resultCode == Activity.RESULT_OK) {
@@ -1670,6 +1687,7 @@ private fun PackDetailScreen(
                 context, "wa",
                 "tambah diblokir target=$targetPackage sebab=$reason " +
                     "ukuran=[${fileSizes.joinToString(",")}] batas=$limit " +
+                    "suara=[${soundLogSummary()}] " +
                     "animasi=${pack.animated} versi=${pack.imageDataVersion}",
             )
             toast(reason)
@@ -1718,9 +1736,56 @@ private fun PackDetailScreen(
                     return@launch
                 }
             }
-            // File suara dicek aktual (ada + ukuran + durasi terbaca) di
-            // background sebelum intent, supaya suara hilang/rusak ketahuan
-            // di sini dengan nomor stikernya, bukan ditolak WhatsApp diam-diam.
+            // Migrasi suara lama (m4a/stereo/kegedean) ke Ogg Opus mono
+            // 48 kHz sebelum intent, atomik per paket: paket user yang
+            // sekarang ditolak WA bisa masuk tanpa buat ulang. Proses
+            // ditampilkan jujur lewat layar proses cincin kotak.
+            val migration = try {
+                convertingSound = true
+                shrinkStage = "Mengubah suara ke Opus"
+                shrinkDetail = "Suara lama diubah ke Ogg Opus mono 48 kHz"
+                shrinkFraction = 0f
+                withContext(Dispatchers.IO) {
+                    migratePackSoundsToOpus(context, pack, store) { done, total ->
+                        shrinkDetail = "Suara ${done + 1} dari $total " +
+                            "diubah ke Ogg Opus mono 48 kHz"
+                        shrinkFraction = if (total > 0) {
+                            done.toFloat() / total
+                        } else {
+                            1f
+                        }
+                    }
+                }
+            } finally {
+                convertingSound = false
+                shrinkStage = ""
+                shrinkDetail = ""
+                shrinkFraction = null
+            }
+            if (migration.error != null) {
+                blocked(migration.error)
+                return@launch
+            }
+            if (migration.convertedCount > 0) {
+                pack.stickers.clear()
+                pack.stickers.addAll(migration.stickers)
+                onChanged()
+                WaHelper.notifyPackChanged(context, pack.id)
+                DebugLog.log(
+                    context, "wa",
+                    "suara dikonversi ke opus jumlah=${migration.convertedCount} " +
+                        "suara=[${soundLogSummary()}] " +
+                        "versi=${pack.imageDataVersion}",
+                )
+                toast(
+                    "${migration.convertedCount} suara diubah ke Opus mono " +
+                        "supaya diterima WhatsApp."
+                )
+            }
+            // File suara dicek aktual (ada + nama aman + magic cocok
+            // ekstensi + ukuran <=256.000 + durasi terbaca) di background
+            // sebelum intent, supaya suara rusak ketahuan di sini dengan
+            // nomor stikernya, bukan ditolak WhatsApp diam-diam.
             val soundError = withContext(Dispatchers.IO) {
                 val checks = pack.stickers.map { st ->
                     val soundName = st.soundFileName ?: return@map null
@@ -1728,10 +1793,23 @@ private fun PackDetailScreen(
                     if (!f.exists()) {
                         SoundFileCheck(exists = false, sizeBytes = 0, durationMs = 0)
                     } else {
+                        val header = OpusSoundOps.readHeader(f)
+                        val magic = soundMagic(header)
+                        val ext = soundName.substringAfterLast('.', "")
+                            .lowercase()
                         SoundFileCheck(
                             exists = true,
                             sizeBytes = f.length(),
                             durationMs = SoundOps.probeDurationMs(f),
+                            magicOk = (ext == "opus" &&
+                                magic == SoundMagic.OGG_OPUS) ||
+                                (ext == "m4a" &&
+                                    magic == SoundMagic.MP4_FTYP),
+                            channels = if (ext == "opus") {
+                                opusHeadChannels(header)
+                            } else {
+                                0
+                            },
                         )
                     }
                 }
@@ -1745,6 +1823,7 @@ private fun PackDetailScreen(
                 context, "wa",
                 "tambah dimulai target=$targetPackage " +
                     "ukuran=[${fileSizes.joinToString(",")}] batas=$limit " +
+                    "suara=[${soundLogSummary()}] " +
                     "tray=$traySize animasi=${pack.animated} " +
                     "versi=${pack.imageDataVersion}",
             )
@@ -1918,6 +1997,25 @@ private fun PackDetailScreen(
                 color = Tok.Danger,
             )
         }
+        val legacySoundNumbers = pack.stickers.withIndex()
+            .filter { (_, st) ->
+                val soundName = st.soundFileName
+                soundName != null &&
+                    (!soundName.endsWith(".opus", ignoreCase = true) ||
+                        st.soundSizeBytes > WaSpec.SOUND_MAX_BYTES)
+            }
+            .map { it.index + 1 }
+        if (legacySoundNumbers.isNotEmpty()) {
+            Text(
+                "Suara stiker ${legacySoundNumbers.joinToString(", ")} masih " +
+                    "format lama/besar dan bisa ditolak WhatsApp. Saat " +
+                    "Tambah ke WhatsApp, suara itu otomatis diubah ke Ogg " +
+                    "Opus mono 48 kHz (maks ${WaSpec.SOUND_MAX_BYTES} byte) " +
+                    "tanpa buat ulang paket.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Tok.Danger,
+            )
+        }
         if (duplicateIds.isNotEmpty()) {
             Text(
                 "Ada gambar duplikat di paket ini (tanda Duplikat). " +
@@ -2031,7 +2129,7 @@ private fun PackDetailScreen(
         }
     }
 
-    if (shrinkingId != null) {
+    if (shrinkingId != null || convertingSound) {
         ProcessingOverlay(
             stage = shrinkStage,
             detail = shrinkDetail,
@@ -2139,7 +2237,8 @@ private fun PackDetailScreen(
      * Perkecil stiker kegedean di tempat: decode file tersimpan (frame
      * WebP animasi lewat AnimEngine, statis lewat ImageOps), encode ulang
      * ke target aman (499.000/99.000 byte), tulis atomik tmp+backup+
-     * rename, suara tidak disentuh, hash/ukuran/frame/durasi diperbarui,
+     * rename, suara lama sekalian diubah ke Ogg Opus mono 48 kHz bila
+     * perlu (v1.3.7), hash/ukuran/frame/durasi diperbarui,
      * image_data_version naik + notifyChange provider lewat onChanged.
      */
     fun shrinkSticker(sticker: StickerItem) {
@@ -2239,12 +2338,51 @@ private fun PackDetailScreen(
                         if (!file.exists() && backup.exists()) backup.renameTo(file)
                         throw e
                     }
-                    val updated = sticker.copy(
+                    var updated = sticker.copy(
                         sizeBytes = bytes.size.toLong(),
                         frameCount = frameCount,
                         durationMs = durationMs,
                         imageHash = sha256Hex(bytes),
                     )
+                    // Suara lama (m4a/stereo/kegedean) sekalian diubah ke
+                    // Opus supaya perkecil + tambah tidak ditolak WA
+                    // karena suara. Gagal konversi tidak membatalkan
+                    // perkecil gambar yang sudah berhasil; pesannya jujur
+                    // dan Tambah ke WA akan mencoba konversi lagi.
+                    var soundNote = ""
+                    if (updated.soundFileName != null) {
+                        shrinkStage = "Mengubah suara ke Opus"
+                        shrinkDetail = "Suara stiker $number diubah ke " +
+                            "Ogg Opus mono 48 kHz"
+                        shrinkFraction = 0f
+                        val singlePack = StickerPack(
+                            id = pack.id, name = pack.name,
+                            publisher = pack.publisher,
+                            stickers = mutableListOf(updated),
+                            animated = pack.animated,
+                        )
+                        val migration = migratePackSoundsToOpus(
+                            context, singlePack, store,
+                        ) { done, total ->
+                            shrinkFraction = if (total > 0) {
+                                done.toFloat() / total
+                            } else {
+                                1f
+                            }
+                        }
+                        if (migration.error != null) {
+                            soundNote = " Suara belum berhasil diubah ke " +
+                                "Opus; Tambah ke WhatsApp akan mencoba lagi."
+                            DebugLog.log(
+                                context, "perkecil",
+                                "suara_gagal stiker=$number " +
+                                    "sebab=${migration.error.take(160)}",
+                            )
+                        } else if (migration.convertedCount > 0) {
+                            updated = migration.stickers.first()
+                            soundNote = " Suaranya sekalian diubah ke Opus."
+                        }
+                    }
                     DebugLog.log(
                         context, "perkecil",
                         "ok stiker=$number animasi=${sticker.animated} " +
@@ -2253,8 +2391,8 @@ private fun PackDetailScreen(
                             "durasiMs=$durationMs suara=${sticker.soundFileName != null}",
                     )
                     updated to
-                        "Stiker $number diperkecil: $oldSize -> ${bytes.size} byte. " +
-                        "Sekarang Tambah ke WhatsApp lagi."
+                        "Stiker $number diperkecil: $oldSize -> ${bytes.size} byte." +
+                        soundNote + " Sekarang Tambah ke WhatsApp lagi."
                 } catch (e: Exception) {
                     DebugLog.log(
                         context, "perkecil",

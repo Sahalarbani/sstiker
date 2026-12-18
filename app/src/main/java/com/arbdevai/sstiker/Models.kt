@@ -8,7 +8,8 @@ import java.util.UUID
 /**
  * Batas resmi WhatsApp (github.com/WhatsApp/stickers, README Android)
  * dalam BYTE DESIMAL: statis 100.000, animasi 500.000, tray 50.000,
- * suara 1.000.000. BUKAN kelipatan 1024 — bug v1.3.5: batas lama
+ * suara 256.000 (koreksi v1.3.7; sebelumnya salah 1.000.000). BUKAN
+ * kelipatan 1024 — bug v1.3.5: batas lama
  * 500*1024=512.000 meloloskan stiker animasi 508.156 byte yang lalu
  * ditolak WhatsApp (handleStickerPackPreviewResult/failed).
  *
@@ -35,8 +36,8 @@ object WaSpec {
     const val APP_PACKS_MAX = 10
     const val NAME_MAX = 128
     const val EMOJI_MAX = 3
-    const val SOUND_MAX_BYTES = 1_000_000
-    const val SOUND_ENCODE_MAX_BYTES = 999_000
+    const val SOUND_MAX_BYTES = 256_000
+    const val SOUND_ENCODE_MAX_BYTES = 255_000
     const val SOUND_MAX_MS = 10_000L
     const val AUTHORITY = "com.arbdevai.sstiker.stickercontentprovider"
     const val SOUND_MIN_WA = "2.26.48.10"
@@ -146,6 +147,10 @@ data class SoundFileCheck(
     val exists: Boolean,
     val sizeBytes: Long,
     val durationMs: Long,
+    /** Magic bytes awal file cocok ekstensi (OggS+OpusHead / ftyp). */
+    val magicOk: Boolean = true,
+    /** Kanal OpusHead untuk .opus; 0 = tidak terbaca/bukan opus. */
+    val channels: Int = 0,
 )
 
 /**
@@ -163,7 +168,17 @@ fun validatePackSounds(pack: StickerPack, checks: List<SoundFileCheck?>): String
             return "Stiker ${i + 1}: file suaranya hilang. " +
                 "Buka menu Suara stiker itu untuk pasang ulang atau hapus suaranya."
         }
+        if (!soundFileNameSafe(soundName)) {
+            return "Stiker ${i + 1}: nama file suaranya tidak aman " +
+                "(maks ${WaSpec.NAME_MAX} karakter, tanpa '/' atau '..'). " +
+                "Pasang ulang lewat menu Suara stiker itu."
+        }
         val ext = soundName.substringAfterLast('.', "").lowercase()
+        if (!check.magicOk) {
+            return "Stiker ${i + 1}: isi file suara tidak cocok ekstensi " +
+                ".$ext (format aslinya beda). WhatsApp menolak yang begitu; " +
+                "pasang ulang lewat menu Suara stiker itu."
+        }
         val error = validateSound(ext, check.sizeBytes, check.durationMs)
         if (error != null) {
             return "Stiker ${i + 1}: suara tidak valid. $error " +

@@ -569,7 +569,8 @@ fun VideoPrepScreen(
                                 )
                                 Text(
                                     if (inf.hasAudio) {
-                                        "Suara rentang potongan yang sama, maks ${WaSpec.SOUND_MAX_BYTES} byte. " +
+                                        "Suara rentang potongan yang sama, diubah ke Opus mono, " +
+                                            "maks ${WaSpec.SOUND_MAX_BYTES} byte. " +
                                             "Mati = stiker tanpa suara."
                                     } else {
                                         "Video ini tidak punya track suara, " +

@@ -144,6 +144,7 @@ fun SoundDialog(
     var recordFile by remember { mutableStateOf<File?>(null) }
     var recordSeconds by remember { mutableIntStateOf(0) }
     var recording by remember { mutableStateOf(false) }
+    var converting by remember { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -172,15 +173,18 @@ fun SoundDialog(
     ) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
+                converting = true
                 try {
                     val info = withContext(Dispatchers.IO) {
                         SoundOps.importSound(context, uri, store.packDir(pack.id), current.id)
                     }
                     applySound(info)
-                    toast("Suara terpasang: ${formatBytes(info.sizeBytes)}, " +
+                    toast("Suara terpasang (Opus mono): ${formatBytes(info.sizeBytes)}, " +
                         "${(info.durationMs + 999) / 1000} detik.")
                 } catch (e: Exception) {
                     toast(e.message ?: "Import suara gagal.")
+                } finally {
+                    converting = false
                 }
             }
         }
@@ -214,7 +218,7 @@ fun SoundDialog(
                 }
                 if (recording) stopRecording(context, store, pack, current,
                     recorder, recordFile, { recorder = null; recording = false },
-                    { applySound(it) }, toast)
+                    { applySound(it) }, toast, scope) { converting = it }
             }
         } catch (e: Exception) {
             toast("Rekam gagal: ${e.message}")
@@ -240,13 +244,22 @@ fun SoundDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(Tok.GapS)) {
                 Text(
-                    "Opsional. Format .opus atau .m4a, maks ${WaSpec.SOUND_MAX_BYTES} byte dan 10 detik. " +
+                    "Opsional. Suara selalu disimpan sebagai .opus mono 48 kHz " +
+                        "(maks ${WaSpec.SOUND_MAX_BYTES} byte dan 10 detik); file " +
+                        "import format lain dan rekaman diubah otomatis ke Opus. " +
                         "Dokumen resmi WhatsApp menyebut suara paket butuh WhatsApp " +
                         "${WaSpec.SOUND_MIN_WA} ke atas dan versi lama mengabaikan suara " +
                         "paketnya; tapi pemutar stiker suara di banyak HP sudah jalan, " +
                         "jadi buktikan saja di HP kamu: tambah paket, ketuk stikernya.",
                     style = MaterialTheme.typography.bodySmall, color = Tok.Muted,
                 )
+                if (converting) {
+                    Text(
+                        "Mengubah suara ke Opus mono 48 kHz...",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Tok.Text,
+                    )
+                }
                 val soundName = current.soundFileName
                 if (soundName != null) {
                     Text(
@@ -301,7 +314,7 @@ fun SoundDialog(
                         icon = Icons.Filled.UploadFile,
                         height = Tok.ButtonHeightS,
                         onClick = {
-                            importPicker.launch(arrayOf("audio/ogg", "audio/opus", "audio/mp4", "audio/*"))
+                            importPicker.launch(arrayOf("audio/*"))
                         },
                     )
                     if (recording) {
@@ -310,7 +323,9 @@ fun SoundDialog(
                                 stopRecording(context, store, pack, current,
                                     recorder, recordFile,
                                     { recorder = null; recording = false },
-                                    { applySound(it) }, toast)
+                                    { applySound(it) }, toast, scope) {
+                                    converting = it
+                                }
                             },
                             modifier = Modifier.height(Tok.ButtonHeightS),
                             colors = ButtonDefaults.buttonColors(
@@ -346,6 +361,8 @@ private fun stopRecording(
     context: Context, store: PackStore, pack: StickerPack, sticker: StickerItem,
     recorder: MediaRecorder?, recordFile: File?,
     onStopped: () -> Unit, onSound: (SoundInfo) -> Unit, toast: (String) -> Unit,
+    scope: kotlinx.coroutines.CoroutineScope,
+    onConverting: (Boolean) -> Unit,
 ) {
     try {
         recorder?.stop()
@@ -361,16 +378,69 @@ private fun stopRecording(
         toast("Rekaman tidak valid (maks ${WaSpec.SOUND_MAX_BYTES} byte / 10 detik).")
         return
     }
-    val dest = File(store.packDir(pack.id), "sound_${sticker.id}.m4a")
-    File(store.packDir(pack.id), "sound_${sticker.id}.opus").delete()
-    if (dest.exists()) dest.delete()
-    if (!file.renameTo(dest)) {
-        file.copyTo(dest, overwrite = true)
-        file.delete()
+    // Rekaman MediaRecorder AAC .m4a selalu diubah ke Ogg Opus mono
+    // 48 kHz (v1.3.7) di background; API 26-28 tanpa encoder Opus
+    // fallback jujur menyimpan .m4a apa adanya.
+    scope.launch {
+        onConverting(true)
+        try {
+            val result = withContext(Dispatchers.IO) {
+                if (opusEncoderAvailable(Build.VERSION.SDK_INT)) {
+                    val tmp = File(
+                        store.packDir(pack.id),
+                        "sound_${sticker.id}.opus.convert.tmp",
+                    )
+                    try {
+                        val converted = OpusSoundOps.convertFileToOpus(
+                            context, file, tmp,
+                        )
+                        val dest = File(
+                            store.packDir(pack.id), "sound_${sticker.id}.opus",
+                        )
+                        if (dest.exists()) dest.delete()
+                        if (!tmp.renameTo(dest)) {
+                            tmp.copyTo(dest, overwrite = true)
+                            tmp.delete()
+                        }
+                        File(store.packDir(pack.id), "sound_${sticker.id}.m4a")
+                            .delete()
+                        SoundInfo("opus", dest.length(), converted.durationMs)
+                    } finally {
+                        tmp.delete()
+                    }
+                } else {
+                    val dest = File(
+                        store.packDir(pack.id), "sound_${sticker.id}.m4a",
+                    )
+                    File(store.packDir(pack.id), "sound_${sticker.id}.opus")
+                        .delete()
+                    if (dest.exists()) dest.delete()
+                    if (!file.renameTo(dest)) {
+                        file.copyTo(dest, overwrite = true)
+                    }
+                    DebugLog.log(
+                        context, "suara",
+                        "rekam fallback=aac_m4a sebab=encoder_opus_tidak_" +
+                            "tersedia_api${Build.VERSION.SDK_INT}",
+                    )
+                    SoundInfo("m4a", dest.length(), info.durationMs)
+                }
+            }
+            onSound(result)
+            toast(
+                if (result.extension == "opus") {
+                    "Suara rekaman terpasang (Opus mono)."
+                } else {
+                    "Suara rekaman terpasang."
+                }
+            )
+        } catch (e: Exception) {
+            toast(e.message ?: "Rekaman gagal diubah ke Opus.")
+        } finally {
+            file.delete()
+            onConverting(false)
+        }
     }
-    onSound(SoundInfo("m4a", dest.length(), info.durationMs))
-    toast("Suara rekaman terpasang.")
-    @Suppress("UNUSED_EXPRESSION") context
 }
 
 /** Ekspor stiker tunggal ke galeri (Pictures/Sstiker), tanpa izin storage. */
@@ -587,8 +657,11 @@ fun AboutScreen(onBack: () -> Unit, toast: (String) -> Unit) {
         )
         AboutSection(
             "Suara stiker",
-            "Tiap stiker bisa punya suara .opus/.m4a (dari video, import, atau " +
-                "rekam maks 10 detik). " +
+            "Tiap stiker bisa punya suara .opus mono 48 kHz (dari video, " +
+                "import, atau rekam maks 10 detik; semua sumber diubah " +
+                "otomatis ke Opus, maks ${WaSpec.SOUND_MAX_BYTES} byte). " +
+                "Suara lama format .m4a diubah otomatis saat Tambah ke " +
+                "WhatsApp. " +
                 "Dokumen resmi WhatsApp menyebut suara dari paket pihak ketiga butuh " +
                 "WhatsApp ${WaSpec.SOUND_MIN_WA} ke atas dan versi lama mengabaikan " +
                 "suaranya (paketnya tetap masuk). Tapi stiker suara native sudah bunyi " +
@@ -626,7 +699,7 @@ fun AboutScreen(onBack: () -> Unit, toast: (String) -> Unit) {
                 "pesan nomor stiker + ukurannya, supaya tidak ditolak WhatsApp " +
                 "diam-diam. Ketuk stiker itu lalu pilih Perkecil: gambar/frame " +
                 "animasi tersimpan di-encode ulang ke bawah batas, suara tetap " +
-                "menempel. Sesudah diperkecil, Tambah ke WhatsApp lagi.",
+                "sekalian diubah ke Opus. Sesudah diperkecil, Tambah ke WhatsApp lagi.",
         )
         AboutSection(
             "Menghapus paket",

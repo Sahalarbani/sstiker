@@ -51,7 +51,9 @@ Jadi jalur masuknya API resmi, bukan inject folder/root.
 Repo resmi sekarang mendukung suara opsional per stiker: kolom
 `sticker_sound_file_name`, file diserve lewat `stickers_asset/<pack_id>/<sound_file>`,
 format .opus (Ogg Opus, direkomendasikan) atau .m4a (AAC tanpa edit list),
-maks 1.000.000 byte, maks 10 detik, mono dinormalisasi dianjurkan. Dokumen resmi menyebut
+maks 256.000 byte (koreksi v1.3.7; sebelumnya tertulis 1.000.000), maks
+10 detik, mono dinormalisasi dianjurkan, .opus tanpa gap granule, nama
+file maks 128 karakter tanpa '/' atau '..'. Dokumen resmi menyebut
 bunyi suara paket butuh WhatsApp Android >= 2.26.48.10; WA lebih lama
 mengabaikan suara paket dan tetap menambahkan paketnya. KOREKSI user
 2026-12-14: stiker suara native SUDAH bunyi normal di WA user 2.26.46.82 saat
@@ -215,3 +217,32 @@ panjang.
     pekerjaan nyata per rentang tahap, bukan persen palsu. Tanpa
     maskot/equalizer. Cancel yang sudah ada (ekstrak video) tetap
     bisa dipakai dari layar proses.
+
+14. v1.3.7 suara selalu Ogg Opus mono 48 kHz (2026-12-18): log HP user
+    paket 3 stiker animasi bersuara ditolak WA dua kali
+    (handleStickerPackPreviewResult/failed) padahal ukuran stiker
+    438.752/498.130/492.662 byte, tray 11.132 byte, suara m4a remux
+    HE-AAC 68.157 byte/8.059 ms semua di dalam batas; paket tes
+    "audio tes" Ogg Opus mono 48 kHz terbukti diterima + berbunyi di
+    WA 2.26.48.78 yang sama. Terbukti dari code: jalur remux AAC lama
+    meng-clamp pts pertama -21.814us ke 0 sehingga durasi sample
+    pertama menyusut 46.440us -> 24.626us dan container MPEG-4 hasil
+    MediaMuxer tidak bisa dibuktikan bebas edit list (syarat resmi
+    .m4a tanpa edit list) dari code saja. Perbaikan: remux dihapus,
+    semua jalur suara (video, import format apa pun yang decoder bisa
+    baca, rekaman) transcode ke Ogg Opus mono 48 kHz 64 kbps lewat
+    MediaCodec audio/opus (API 29+) + muxer Ogg murni Kotlin (granule
+    kontinu tanpa gap, pre-skip dari csd-1/default 312, trim akhir ke
+    panjang PCM asli, CRC terverifikasi cocok file paket tes terbukti).
+    API 26-28 tanpa encoder Opus: fallback jujur AAC .m4a + log.
+    WaSpec suara 256.000 byte, target encode/konversi 255.000.
+    Migrasi suara lama otomatis sebelum Tambah ke WA dan saat
+    Perkecil: konversi semua suara non-Opus/stereo/kegedean/magic
+    salah dalam paket, atomik rollback per paket, metadata +
+    image_data_version naik + notifyChange, layar proses cincin kotak
+    menampilkan konversi; paket user sekarang bisa masuk tanpa buat
+    ulang. Validasi sebelum Tambah mencakup nama aman, magic bytes
+    cocok ekstensi (OggS+OpusHead/ftyp), ukuran <=256.000, durasi
+    <=10 detik, file ada; pesan menyebut nomor stiker + alasan. Log
+    [wa] mencatat format/ukuran/durasi suara tiap stiker + alasan
+    blokir/konversi. Rilis v1.3.7 versionCode 14.

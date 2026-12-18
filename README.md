@@ -23,7 +23,7 @@ Editor stiker WhatsApp tanpa iklan: buat paket stiker sendiri, edit di canvas
   whitelist resmi WhatsApp.
 - Stiker dari video: potong maks 10 detik, 10/12/15 fps, suara asli video
   ikut dari rentang yang sama (saklar bisa dimatikan), lalu editor animasi.
-- Suara per stiker opsional (.opus/.m4a, maks 1.000.000 byte/10 detik; dari video,
+- Suara per stiker opsional (.opus mono 48 kHz, maks 256.000 byte/10 detik; dari video,
   import, atau rekam). Badge suara di thumbnail, validasi suara sebelum
   tambah ke WhatsApp, duplikat stiker menyalin suaranya.
   Dokumen resmi WhatsApp menyebut suara paket butuh WhatsApp 2.26.48.10 ke
@@ -119,7 +119,7 @@ tray membaca ulang.
 Perbaikan batas ukuran byte desimal: batas WhatsApp ternyata 500.000 byte
 untuk animasi (bukan 500x1024=512.000), jadi stiker 508.156 byte yang
 sebelumnya lolos encoder ditolak WhatsApp. Sekarang batas resmi
-100.000/500.000/50.000/1.000.000 byte dipakai validasi, encode memakai
+100.000/500.000/50.000/256.000 byte dipakai validasi, encode memakai
 target aman 99.000/499.000/49.000/999.000 byte, stiker kegedean ditandai
 Kegedean di grid, Tambah ke WhatsApp diblokir dengan nomor + ukuran +
 batas, dan menu stiker punya aksi Perkecil (encode ulang frame tersimpan,

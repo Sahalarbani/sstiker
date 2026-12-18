@@ -515,3 +515,33 @@
   stageFraction belum menjepit fraksi tahap; ketiganya diperbaiki
   sebelum rilis hijau. Belum terbukti di HP: semua daftar tes
   v1.3.6 di atas (badge/perkecil/tambah WA/log + layar proses).
+- 2026-12-18 PAKET DITOLAK WA LAGI + v1.3.7 SUARA SELALU OPUS: log
+  user 12:29 paket 3 stiker animasi bersuara ditolak 2x
+  (validation_error handleStickerPackPreviewResult/failed) padahal
+  ukuran [438752,498130,492662] batas 500000, tray 11132, suara m4a
+  remux HE-AAC 68.157 byte/8.059 ms. Ukuran/durasi TERBUKTI bukan
+  sebab. Terbukti dari code: remux lama (VideoEngine MUXER_OUTPUT_
+  MPEG_4) meng-clamp pts pertama -21.814us ke 0 (audioRemuxBaseUs)
+  sehingga durasi sample pertama menyusut 46.440 -> 24.626us;
+  hipotesis edit list MediaMuxer TIDAK terbukti dari code (first pts
+  keluaran 0), tapi container m4a hasil remux tidak bisa dibuktikan
+  bebas edit list dan WA resmi melarang edit list di .m4a. Paket tes
+  "audio tes" Ogg Opus mono 48 kHz terbukti diterima + berbunyi di WA
+  2.26.48.78 yang sama, jadi v1.3.7 menghilangkan kelas masalah m4a:
+  remux dihapus total, semua jalur suara (video/import/rekam)
+  transcode Ogg Opus mono 48 kHz 64 kbps (MediaCodec audio/opus API
+  29+ + muxer Ogg murni Kotlin OpusSound.kt: granule kontinu, pre-skip
+  csd-1/default 312, trim akhir, CRC cocok file paket tes terbukti
+  diverifikasi lokal). API 26-28 fallback jujur AAC .m4a + log.
+  WaSpec suara dikoreksi 256.000 byte (target encode 255.000; spec
+  resmi, bukan 1MB). Migrasi otomatis suara lama sebelum Tambah +
+  saat Perkecil, atomik rollback per paket, metadata/versi naik +
+  notifyChange, layar proses cincin kotak; validasi sebelum Tambah:
+  nama aman, magic OggS+OpusHead/ftyp cocok ekstensi, <=256.000,
+  <=10 detik, file ada, pesan nomor + alasan; log [wa] format/ukuran/
+  durasi suara tiap stiker. Unit test baru OpusSoundTest (granule pola
+  paket terbukti 48000/96000/125112, CRC, TOC, magic, nama, keputusan
+  konversi) + test lama disesuaikan. Belum terbukti di HP: update
+  v1.3.7, konversi paket user yang sama persis lalu Tambah diterima +
+  suara bunyi, suara video/import/rekam hasil Opus, rasa layar
+  konversi.

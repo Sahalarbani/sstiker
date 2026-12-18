@@ -121,32 +121,24 @@ class VideoLogicTest {
         // tanpa track audio = tanpa suara, bukan error
         assertEquals(AudioPlan.TANPA_SUARA, decideAudioPlan(null, 34))
         assertEquals(AudioPlan.TANPA_SUARA, decideAudioPlan("", 34))
-        // AAC remux .m4a di semua API
-        assertEquals(AudioPlan.REMUX_M4A, decideAudioPlan("audio/mp4a-latm", 26))
-        assertEquals(AudioPlan.REMUX_M4A, decideAudioPlan("audio/mp4a-latm", 34))
-        // Opus remux .opus hanya API >= 29, di bawahnya transcode
-        assertEquals(AudioPlan.REMUX_OPUS, decideAudioPlan("audio/opus", 29))
-        assertEquals(AudioPlan.REMUX_OPUS, decideAudioPlan("audio/opus", 34))
-        assertEquals(AudioPlan.TRANSCODE_AAC, decideAudioPlan("audio/opus", 28))
-        assertEquals(AudioPlan.TRANSCODE_AAC, decideAudioPlan("audio/opus", 26))
-        // codec lain transcode
-        assertEquals(AudioPlan.TRANSCODE_AAC, decideAudioPlan("audio/mpeg", 34))
-        assertEquals(AudioPlan.TRANSCODE_AAC, decideAudioPlan("audio/vorbis", 34))
-        assertEquals(AudioPlan.TRANSCODE_AAC, decideAudioPlan("audio/amr-wb", 34))
-        assertEquals(AudioPlan.TRANSCODE_AAC, decideAudioPlan("audio/ac3", 34))
-        // bitrate raksasa: remux bakal > 1MB, transcode supaya lolos WA
+        // v1.3.7: codec sumber apa pun selalu transcode Opus mono di
+        // API 29+ (remux m4a dihapus, paket m4a user ditolak WA).
+        assertEquals(AudioPlan.TRANSCODE_OPUS, decideAudioPlan("audio/mp4a-latm", 34))
+        assertEquals(AudioPlan.TRANSCODE_OPUS, decideAudioPlan("audio/opus", 29))
+        assertEquals(AudioPlan.TRANSCODE_OPUS, decideAudioPlan("audio/mpeg", 34))
+        assertEquals(AudioPlan.TRANSCODE_OPUS, decideAudioPlan("audio/vorbis", 34))
+        assertEquals(AudioPlan.TRANSCODE_OPUS, decideAudioPlan("audio/amr-wb", 34))
+        assertEquals(AudioPlan.TRANSCODE_OPUS, decideAudioPlan("audio/ac3", 34))
         assertEquals(
-            AudioPlan.TRANSCODE_AAC,
+            AudioPlan.TRANSCODE_OPUS,
             decideAudioPlan("audio/mp4a-latm", 34, bitRateBps = 1_000_000, durationMs = 10_000),
         )
-        // bitrate normal tetap remux (128kbps x 10dtk = 160KB)
-        assertEquals(
-            AudioPlan.REMUX_M4A,
-            decideAudioPlan("audio/mp4a-latm", 34, bitRateBps = 128_000, durationMs = 10_000),
-        )
+        // API 26-28 tanpa encoder Opus: fallback jujur AAC .m4a.
+        assertEquals(AudioPlan.TRANSCODE_AAC, decideAudioPlan("audio/mp4a-latm", 28))
+        assertEquals(AudioPlan.TRANSCODE_AAC, decideAudioPlan("audio/opus", 26))
+        assertEquals(AudioPlan.TRANSCODE_AAC, decideAudioPlan("audio/mpeg", 26))
         // ekstensi per jalur
-        assertEquals("m4a", audioPlanExtension(AudioPlan.REMUX_M4A))
-        assertEquals("opus", audioPlanExtension(AudioPlan.REMUX_OPUS))
+        assertEquals("opus", audioPlanExtension(AudioPlan.TRANSCODE_OPUS))
         assertEquals("m4a", audioPlanExtension(AudioPlan.TRANSCODE_AAC))
         assertNull(audioPlanExtension(AudioPlan.TANPA_SUARA))
     }
@@ -171,11 +163,6 @@ class VideoLogicTest {
             audioSampleOverlapsTrim(endUs - 1_000, frameUs, startUs, endUs),
         )
         assertFalse(audioSampleOverlapsTrim(endUs, frameUs, startUs, endUs))
-        // timestamp keluaran tidak pernah negatif
-        assertEquals(0L, audioOutputPtsUs(-21_814, 0))
-        assertEquals(24_626L, audioOutputPtsUs(24_626, 0))
-        assertEquals(0L, audioOutputPtsUs(1_975_106, 2_000_000))
-        assertEquals(21_546L, audioOutputPtsUs(2_021_546, 2_000_000))
     }
 
     @Test
@@ -245,17 +232,15 @@ class VideoLogicTest {
         assertTrue(scan.monotonic)
         assertEquals(0L, scan.lateGapUs)
         assertEquals(8_058_746L, scan.predictedDurationUs)
-        // Keluaran remux mulai 0 lalu naik tegas.
-        assertEquals(0L, audioOutputPtsUs(scan.firstIncludedPtsUs ?: -1, 0))
+        // Rantai transcode Opus lalu sintesis (remux sudah dihapus).
         assertEquals(
             listOf(
-                AudioAttempt.REMUX,
                 AudioAttempt.TRANSCODE,
                 AudioAttempt.TRANSCODE_SINTESIS,
             ),
-            audioAttemptChain(AudioPlan.REMUX_M4A, scan),
+            audioAttemptChain(AudioPlan.TRANSCODE_OPUS, scan),
         )
-        assertNull(audioChainSkipReason(AudioPlan.REMUX_M4A, scan))
+        assertNull(audioChainSkipReason(AudioPlan.TRANSCODE_OPUS, scan))
     }
 
     @Test
@@ -268,11 +253,6 @@ class VideoLogicTest {
         assertEquals(4_993_706L, scan.lastIncludedPtsUs)
         assertTrue(scan.monotonic)
         assertEquals(0L, scan.lateGapUs)
-        // Sample pertama sebagian masuk: keluaran di-clamp ke 0.
-        assertEquals(
-            0L,
-            audioOutputPtsUs(scan.firstIncludedPtsUs ?: -1, 2_000_000),
-        )
     }
 
     @Test
@@ -316,10 +296,6 @@ class VideoLogicTest {
             -3_600_000_000L,
             audioTimelineShiftUs(-3_600_000_000L, 0, 8_066_000),
         )
-        // Basis remux: sample pertama selalu pts 0 (tanpa edit list).
-        assertEquals(0L, audioRemuxBaseUs(-21_814, 0))
-        assertEquals(46_440L, audioRemuxBaseUs(46_440, 0))
-        assertEquals(2_000_000L, audioRemuxBaseUs(1_975_106, 2_000_000))
     }
 
     @Test
@@ -332,7 +308,7 @@ class VideoLogicTest {
         assertEquals(0L, scanNormal.lateGapUs)
 
         // Audio mulai terlambat 3 detik di dalam rentang: jeda awal
-        // dipertahankan lewat transcode (remux akan bikin edit list).
+        // dipertahankan lewat transcode (hening diisi di awal PCM).
         val terlambat = List(100) { 3_000_000L + it * 46_440L }
         assertEquals(
             0L,
@@ -345,12 +321,9 @@ class VideoLogicTest {
         assertEquals(3_000_000L, scanTerlambat.lateGapUs)
         assertEquals(
             listOf(AudioAttempt.TRANSCODE, AudioAttempt.TRANSCODE_SINTESIS),
-            audioAttemptChain(AudioPlan.REMUX_M4A, scanTerlambat),
+            audioAttemptChain(AudioPlan.TRANSCODE_OPUS, scanTerlambat),
         )
-        assertTrue(
-            audioChainSkipReason(AudioPlan.REMUX_M4A, scanTerlambat)
-                ?.startsWith("audio_mulai_terlambat") == true,
-        )
+        assertNull(audioChainSkipReason(AudioPlan.TRANSCODE_OPUS, scanTerlambat))
 
         // Audio baru mulai sesudah trim tetapi masih di dalam video:
         // nol sample masuk trim (error spesifik di awal), bukan digeser.
@@ -380,11 +353,11 @@ class VideoLogicTest {
         assertFalse(scan.monotonic)
         assertEquals(
             listOf(AudioAttempt.TRANSCODE_SINTESIS),
-            audioAttemptChain(AudioPlan.REMUX_M4A, scan),
+            audioAttemptChain(AudioPlan.TRANSCODE_OPUS, scan),
         )
         assertEquals(
             "pts_tidak_monoton",
-            audioChainSkipReason(AudioPlan.REMUX_M4A, scan),
+            audioChainSkipReason(AudioPlan.TRANSCODE_OPUS, scan),
         )
         // Timestamp sintesis naik tegas dari awal trim per urutan.
         assertEquals(2_000_000L, syntheticAudioPtsUs(0, 46_440, 2_000_000))
@@ -411,8 +384,8 @@ class VideoLogicTest {
             emptyList<AudioAttempt>(),
             audioAttemptChain(AudioPlan.TANPA_SUARA, scanNormal),
         )
-        // Trim persis 10 detik + sample sebagian di akhir: perkiraan
-        // hasil remux >10 detik, transcode memotong PCM tepat.
+        // Trim persis 10 detik + sample sebagian di akhir: transcode
+        // memotong PCM tepat di akhir trim.
         val rawSepuluh = List(220) { it * 46_440L }
         val scanSepuluh = analyzeAudioPts(
             rawSepuluh, 0, 46_440, 0, 10_000_000,
@@ -420,7 +393,7 @@ class VideoLogicTest {
         assertTrue(scanSepuluh.predictedDurationUs > 10_000_000)
         assertEquals(
             listOf(AudioAttempt.TRANSCODE, AudioAttempt.TRANSCODE_SINTESIS),
-            audioAttemptChain(AudioPlan.REMUX_M4A, scanSepuluh),
+            audioAttemptChain(AudioPlan.TRANSCODE_OPUS, scanSepuluh),
         )
         // Durasi hasil menyimpang jauh (mis. timescale HE-AAC salah
         // membuat durasi dua kali lipat) terdeteksi untuk fallback.

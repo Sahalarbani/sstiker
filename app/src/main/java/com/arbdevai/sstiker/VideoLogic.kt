@@ -131,7 +131,7 @@ fun chooseFrameIndexForSlot(sortedPtsUs: List<Long>, slotUs: Long): Int {
     return best
 }
 
-enum class AudioPlan { TANPA_SUARA, REMUX_M4A, REMUX_OPUS, TRANSCODE_AAC }
+enum class AudioPlan { TANPA_SUARA, TRANSCODE_OPUS, TRANSCODE_AAC }
 
 /** Perkiraan ukuran byte audio dari bitrate; 0 bila bitrate tidak diketahui. */
 fun estimateAudioBytes(bitRateBps: Int, durationMs: Long): Long {
@@ -140,14 +140,13 @@ fun estimateAudioBytes(bitRateBps: Int, durationMs: Long): Long {
 }
 
 /**
- * Keputusan jalur audio dari codec + level API:
- * - tidak ada track audio -> TANPA_SUARA (bukan error)
- * - AAC (audio/mp4a-latm) -> remux ke .m4a tanpa re-encode
- * - Opus -> remux ke .opus (muxer OGG hanya API >= 29), di bawah itu
- *   transcode AAC
- * - codec lain (MP3, Vorbis, AMR, AC3, ...) -> transcode AAC mono 64kbps
- * - bitrate sangat tinggi sampai perkiraan hasil > 950.000 byte (batas WA 1.000.000)
- *   -> transcode AAC supaya hasil tetap lolos validateSound
+ * Keputusan jalur audio dari codec + level API (v1.3.7): suara paket
+ * SELALU Ogg Opus mono 48 kHz hasil transcode, codec sumber apa pun
+ * (AAC/HE-AAC, Opus, MP3, Vorbis, AMR, AC3, ...). Remux AAC ke .m4a
+ * dihapus: paket user berisi m4a remux HE-AAC ditolak WhatsApp walau
+ * semua ukuran/durasi di dalam batas, sedangkan paket Ogg Opus mono
+ * 48 kHz terbukti diterima + berbunyi. API 26-28 tidak punya encoder
+ * Opus, jadi fallback jujur transcode AAC .m4a (dicatat di log).
  */
 fun decideAudioPlan(
     audioMime: String?,
@@ -157,13 +156,10 @@ fun decideAudioPlan(
 ): AudioPlan {
     val mime = audioMime?.lowercase()?.substringBefore(';')?.trim()
     if (mime.isNullOrEmpty()) return AudioPlan.TANPA_SUARA
-    if (estimateAudioBytes(bitRateBps, durationMs) > 950_000) {
-        return AudioPlan.TRANSCODE_AAC
-    }
-    return when (mime) {
-        "audio/mp4a-latm" -> AudioPlan.REMUX_M4A
-        "audio/opus" -> if (sdkInt >= 29) AudioPlan.REMUX_OPUS else AudioPlan.TRANSCODE_AAC
-        else -> AudioPlan.TRANSCODE_AAC
+    return if (opusEncoderAvailable(sdkInt)) {
+        AudioPlan.TRANSCODE_OPUS
+    } else {
+        AudioPlan.TRANSCODE_AAC
     }
 }
 
@@ -241,20 +237,6 @@ fun audioSampleOverlapsTrim(
 ): Boolean =
     effectivePtsUs < endUs &&
         effectivePtsUs + frameDurationUs.coerceAtLeast(1) > startUs
-
-/** Timestamp keluaran remux: relatif awal trim, tidak pernah negatif. */
-fun audioOutputPtsUs(effectivePtsUs: Long, startUs: Long): Long =
-    (effectivePtsUs - startUs).coerceAtLeast(0)
-
-/**
- * Basis timestamp keluaran remux: sample pertama hasil selalu di pts 0
- * supaya m4a tidak membawa edit list (syarat WA). Jeda awal kecil
- * (<=120ms, batas rantai cadangan) digeser ke 0; jeda lebih besar
- * ditangani transcode dengan hening supaya sinkron tetap terjaga.
- * Sample sebagian sebelum awal trim basisnya awal trim (di-clamp 0).
- */
-fun audioRemuxBaseUs(firstIncludedPtsUs: Long, startUs: Long): Long =
-    maxOf(startUs, firstIncludedPtsUs)
 
 /** Hasil pre-scan sample audio di rentang trim sebelum jalur dipilih. */
 data class AudioPreScan(
@@ -341,48 +323,26 @@ fun analyzeAudioPts(
 }
 
 /** Satu lapis rantai cadangan audio. */
-enum class AudioAttempt { REMUX, TRANSCODE, TRANSCODE_SINTESIS }
+enum class AudioAttempt { TRANSCODE, TRANSCODE_SINTESIS }
 
 /**
- * Rantai cadangan audio: remux -> transcode -> decode timestamp
- * sintesis (pts dibuat dari urutan sample). Pre-scan menentukan titik
- * masuk berdasarkan bukti, bukan mencoba jalur yang sudah terbukti
- * akan gagal:
- * - pts tidak monoton: langsung sintesis (muxer/decoder normal menolak
- *   atau mengacaukan urutan).
- * - audio mulai terlambat >120ms di dalam trim: remux akan membuat
- *   edit list/jeda awal (WA minta m4a tanpa edit list), transcode
- *   mengisi hening di awal supaya sinkron.
- * - perkiraan hasil remux >10 detik (sample sebagian di akhir trim
- *   persis 10 detik): transcode memotong PCM tepat di akhir trim.
- * Kegagalan tiap lapis (selain batal) lanjut ke lapis berikutnya.
+ * Rantai cadangan audio: transcode (decode pts normal, potong/isi
+ * hening ke timeline trim, encode Opus mono 48 kHz; API 26-28 AAC)
+ * -> decode timestamp sintesis (pts dibuat dari urutan sample).
+ * Pre-scan menentukan titik masuk berdasarkan bukti: pts tidak
+ * monoton langsung sintesis karena decoder normal bisa mengacaukan
+ * urutan. Kegagalan lapis pertama (selain batal) lanjut ke sintesis.
  */
 fun audioAttemptChain(plan: AudioPlan, preScan: AudioPreScan): List<AudioAttempt> {
     if (plan == AudioPlan.TANPA_SUARA) return emptyList()
     if (!preScan.monotonic) return listOf(AudioAttempt.TRANSCODE_SINTESIS)
-    if (plan == AudioPlan.TRANSCODE_AAC) {
-        return listOf(AudioAttempt.TRANSCODE, AudioAttempt.TRANSCODE_SINTESIS)
-    }
-    if (preScan.lateGapUs > 120_000 ||
-        preScan.predictedDurationUs > WaSpec.SOUND_MAX_MS * 1000
-    ) {
-        return listOf(AudioAttempt.TRANSCODE, AudioAttempt.TRANSCODE_SINTESIS)
-    }
-    return listOf(
-        AudioAttempt.REMUX,
-        AudioAttempt.TRANSCODE,
-        AudioAttempt.TRANSCODE_SINTESIS,
-    )
+    return listOf(AudioAttempt.TRANSCODE, AudioAttempt.TRANSCODE_SINTESIS)
 }
 
-/** Sebab lapis awal dilewati, untuk log; null bila mulai dari remux. */
+/** Sebab lapis awal dilewati, untuk log; null bila mulai dari transcode. */
 fun audioChainSkipReason(plan: AudioPlan, preScan: AudioPreScan): String? = when {
     plan == AudioPlan.TANPA_SUARA -> "tanpa_suara"
     !preScan.monotonic -> "pts_tidak_monoton"
-    plan == AudioPlan.TRANSCODE_AAC -> "codec_transcode"
-    preScan.lateGapUs > 120_000 -> "audio_mulai_terlambat_${preScan.lateGapUs}us"
-    preScan.predictedDurationUs > WaSpec.SOUND_MAX_MS * 1000 ->
-        "perkiraan_durasi_${preScan.predictedDurationUs}us"
     else -> null
 }
 
@@ -567,8 +527,8 @@ fun aacAudioSpecificConfig(
 /** Ekstensi file hasil per jalur audio; null untuk tanpa suara. */
 fun audioPlanExtension(plan: AudioPlan): String? = when (plan) {
     AudioPlan.TANPA_SUARA -> null
-    AudioPlan.REMUX_M4A, AudioPlan.TRANSCODE_AAC -> "m4a"
-    AudioPlan.REMUX_OPUS -> "opus"
+    AudioPlan.TRANSCODE_OPUS -> "opus"
+    AudioPlan.TRANSCODE_AAC -> "m4a"
 }
 
 /**

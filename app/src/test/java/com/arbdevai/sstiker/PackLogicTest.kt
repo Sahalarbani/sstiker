@@ -59,9 +59,9 @@ class PackLogicTest {
     @Test
     fun validasiSuara() {
         assertNull(validateSound("opus", 50_000, 3_000))
-        assertNull(validateSound("m4a", 1_000_000, 10_000))
+        assertNull(validateSound("m4a", 256_000, 10_000))
         assertNotNull(validateSound("mp3", 50_000, 3_000))
-        assertNotNull(validateSound("opus", 1_000_001, 3_000))
+        assertNotNull(validateSound("opus", 256_001, 3_000))
         assertNotNull(validateSound("m4a", 50_000, 10_001))
         assertNotNull(validateSound("opus", 0, 3_000))
     }
@@ -97,7 +97,7 @@ class PackLogicTest {
         // ukuran lewat batas: pesan menyebut stiker + sebab
         val tooBig = validatePackSounds(
             packWith("sound_s0.m4a"),
-            listOf(SoundFileCheck(true, 1024 * 1024 + 1, 3_000)),
+            listOf(SoundFileCheck(true, 256_001, 3_000)),
         )
         assertTrue(tooBig!!.contains("Stiker 1"))
         // durasi lewat batas / tidak terbaca
@@ -115,6 +115,22 @@ class PackLogicTest {
         )
         // ekstensi bukan opus/m4a
         assertNotNull(validatePackSounds(packWith("sound_s0.mp3"), listOf(ok)))
+        // magic bytes tidak cocok ekstensi: pesan menyebut nomor + sebab
+        val magicSalah = validatePackSounds(
+            packWith(null, "sound_s1.opus"),
+            listOf(
+                null,
+                SoundFileCheck(true, 50_000, 3_000, magicOk = false),
+            ),
+        )
+        assertTrue(magicSalah!!.contains("Stiker 2"))
+        assertTrue(magicSalah.contains("tidak cocok"))
+        // nama file tidak aman (path traversal / terlalu panjang)
+        val namaJahat = validatePackSounds(
+            packWith("../sound_s0.opus"), listOf(ok),
+        )
+        assertTrue(namaJahat!!.contains("Stiker 1"))
+        assertTrue(namaJahat.contains("tidak aman"))
     }
 
     @Test
@@ -197,12 +213,12 @@ class PackLogicTest {
         assertEquals(100_000, WaSpec.STICKER_MAX_BYTES)
         assertEquals(500_000, WaSpec.ANIM_MAX_BYTES)
         assertEquals(50_000, WaSpec.TRAY_MAX_BYTES)
-        assertEquals(1_000_000, WaSpec.SOUND_MAX_BYTES)
+        assertEquals(256_000, WaSpec.SOUND_MAX_BYTES)
         // Target encode margin aman 1.000 byte di bawah batas resmi.
         assertEquals(99_000, WaSpec.STICKER_ENCODE_MAX_BYTES)
         assertEquals(499_000, WaSpec.ANIM_ENCODE_MAX_BYTES)
         assertEquals(49_000, WaSpec.TRAY_ENCODE_MAX_BYTES)
-        assertEquals(999_000, WaSpec.SOUND_ENCODE_MAX_BYTES)
+        assertEquals(255_000, WaSpec.SOUND_ENCODE_MAX_BYTES)
         assertEquals(500_000, stickerSizeLimit(true))
         assertEquals(100_000, stickerSizeLimit(false))
         assertEquals(499_000, stickerEncodeLimit(true))
@@ -264,12 +280,13 @@ class PackLogicTest {
 
     @Test
     fun validasiSuaraBatasByteDesimal() {
-        assertNull(validateSound("opus", 1_000_000, 5_000))
-        assertNotNull(validateSound("opus", 1_000_001, 5_000))
-        assertNotNull(validateSound("opus", 1024L * 1024, 5_000))
-        // Suara hasil encode video: target aman 999.000.
-        assertNull(validateSound("m4a", 999_000, 5_000, WaSpec.SOUND_ENCODE_MAX_BYTES))
-        assertNotNull(validateSound("m4a", 999_001, 5_000, WaSpec.SOUND_ENCODE_MAX_BYTES))
+        // Batas suara resmi 256.000 byte (koreksi v1.3.7, bukan 1MB).
+        assertNull(validateSound("opus", 256_000, 5_000))
+        assertNotNull(validateSound("opus", 256_001, 5_000))
+        assertNotNull(validateSound("opus", 1_000_000, 5_000))
+        // Suara hasil encode/konversi: target aman 255.000.
+        assertNull(validateSound("opus", 255_000, 5_000, WaSpec.SOUND_ENCODE_MAX_BYTES))
+        assertNotNull(validateSound("opus", 255_001, 5_000, WaSpec.SOUND_ENCODE_MAX_BYTES))
     }
 
     @Test
