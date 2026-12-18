@@ -545,3 +545,12 @@
   v1.3.7, konversi paket user yang sama persis lalu Tambah diterima +
   suara bunyi, suara video/import/rekam hasil Opus, rasa layar
   konversi.
+  CI pertama 50233400741 merah di step cek versi konsisten
+  (APP_VERSION workflow masih 1.3.6), diperbaiki; CI 50233808961
+  HIJAU commit e79a4db, rilis
+  https://github.com/Sahalarbani/sstiker/releases/tag/v1.3.7 APK
+  Sstiker-v1.3.7.apk 1.463.543 byte, fingerprint sertifikat SHA-256
+  sama persis v1.3.6 (0b919ba8...bfe8cf, apksigner dari APK rilis
+  keduanya), string konversi Opus + batas 256000 ada di dex. Muxer
+  Ogg direplikasi lokal dari paket Opus asli ffmpeg: granule
+  48000/96000/125112, ffprobe mono 48 kHz, decode OK.
