@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -592,6 +593,9 @@ fun shareDebugLog(context: Context) {
 
 @Composable
 fun AboutScreen(onBack: () -> Unit, toast: (String) -> Unit) {
+    // v1.3.8: tanpa ini kembali dari Tentang keluar aplikasi
+    // (akar keluhan user, audit bagian 1).
+    BackHandler { onBack() }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var checking by remember { mutableStateOf(false) }

@@ -554,3 +554,28 @@
   keduanya), string konversi Opus + batas 256000 ada di dex. Muxer
   Ogg direplikasi lokal dari paket Opus asli ffmpeg: granule
   48000/96000/125112, ffprobe mono 48 kHz, decode OK.
+- 2026-12-19 v1.3.8 BAGIAN 1 FONDASI NAVIGASI + HAPUS AMAN (audit
+  AUDIT-NAVIGASI-TRIM-INFO bagian 1+2; bagian audio/trim/info/dobel
+  BELUM dikerjakan): BackHandler Tentang -> daftar paket; lapisan
+  kembali editor statis (panel alat -> pilihan layer -> mundur) dan
+  editor animasi (tongkat -> pilihan teks -> mundur), dialog tetap
+  menangani kembali sendiri; layar+packId rememberSaveable, sesudah
+  recreate detail paket pulih dan editor/video yang sumbernya hilang
+  jatuh ke detail paketnya bukan daftar (restoredNavTarget murni +
+  unit test); predictive back enableOnBackInvokedCallback=true
+  (targetSdk 34, activity-compose 1.11). Hapus stiker: dialog
+  konfirmasi, metadata tersimpan dulu baru file ditahan nama
+  .trash-<id>-<file> selama snackbar Urungkan (Long), urungkan
+  mengembalikan file+posisi semula, kedaluwarsa baru file dibuang;
+  mutex seksi mutasi saja supaya hapus beruntun jalan, guard id
+  sedang dihapus, tetap di detail paket, versi naik + notifyChange.
+  stickers jadi snapshot state list; semua pembaca IO (badge, hash
+  duplikat, validasi Tambah, migrasi suara, duplikat paket/stiker,
+  tray, provider WA) bekerja atas salinan toList() sejajar indeksnya,
+  applyStickerHashes menulis per id, migrasi tidak menghidupkan
+  stiker yang terhapus di tengah, perbaikan duplikat mutasi di main
+  + metadata sebelum file dibuang; exception effect badge/status WA
+  ditangkap + DebugLog. Unit test baru navigasi pulih + urungkan
+  hapus. BELUM terbukti di HP: kembali dari tiap layar (termasuk
+  gestur predictive), hapus + urungkan + hapus beruntun, pulih
+  sesudah proses dibuat ulang.

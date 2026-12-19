@@ -828,6 +828,8 @@ fun migratePackSoundsToOpus(
     onProgress: (Int, Int) -> Unit = { _, _ -> },
 ): SoundMigrationResult {
     val sdkInt = Build.VERSION.SDK_INT
+    // Salinan: migrasi jalan di IO, UI bisa menghapus stiker bersamaan.
+    val snapshot = pack.stickers.toList()
     class Job(
         val index: Int,
         val sticker: StickerItem,
@@ -835,7 +837,7 @@ fun migratePackSoundsToOpus(
         val reason: SoundConvertReason,
     )
     val jobs = mutableListOf<Job>()
-    for ((index, sticker) in pack.stickers.withIndex()) {
+    for ((index, sticker) in snapshot.withIndex()) {
         val soundName = sticker.soundFileName ?: continue
         val source = store.stickerFile(pack.id, soundName)
         if (!source.exists() || source.length() <= 0) continue // validasi yang menilai
@@ -846,7 +848,7 @@ fun migratePackSoundsToOpus(
     }
     if (jobs.isEmpty()) {
         if (!opusEncoderAvailable(sdkInt) &&
-            pack.stickers.any { it.soundFileName != null }
+            snapshot.any { it.soundFileName != null }
         ) {
             DebugLog.log(
                 context, "suara",
@@ -854,7 +856,7 @@ fun migratePackSoundsToOpus(
                     "fallback=suara_lama_apa_adanya",
             )
         }
-        return SoundMigrationResult(pack.stickers, 0, null)
+        return SoundMigrationResult(snapshot, 0, null)
     }
     val dir = store.packDir(pack.id)
     val tmpFiles = mutableListOf<File>()
@@ -891,12 +893,12 @@ fun migratePackSoundsToOpus(
             "konversi opus gagal rollback=utuh sebab=${e.message?.take(160)}",
         )
         return SoundMigrationResult(
-            pack.stickers, 0,
+            snapshot, 0,
             e.message ?: "Konversi suara ke Opus gagal. Paket tidak diubah.",
         )
     }
     // Commit: rename tmp ke final, hapus file lama format lain.
-    val updated = pack.stickers.toMutableList()
+    val updated = snapshot.toMutableList()
     for (job in jobs) {
         val info = converted.getValue(job.index)
         val tmp = File(dir, "sound_${job.sticker.id}.opus.convert.tmp")

@@ -57,7 +57,7 @@ class WaStickerProvider : ContentProvider() {
                         "sticker_sound_file_name",
                     )
                 )
-                pack?.stickers?.forEach { s ->
+                pack?.stickers?.toList()?.forEach { s ->
                     cursor.addRow(
                         arrayOf<Any?>(
                             s.fileName,

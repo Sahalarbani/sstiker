@@ -8,6 +8,7 @@ import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -172,6 +173,16 @@ fun EditorScreen(
     var tick by remember { mutableIntStateOf(0) }
     var tool by remember { mutableStateOf(Tool.GESER) }
     var saving by remember { mutableStateOf(false) }
+
+    // Lapisan kembali (v1.3.8): panel alat terbuka ditutup dulu,
+    // lalu pilihan layer dilepas, baru layar mundur ke detail paket.
+    BackHandler {
+        when {
+            tool != Tool.GESER -> tool = Tool.GESER
+            selectedId != null -> selectedId = null
+            else -> onBack()
+        }
+    }
 
     val undoStack = remember { mutableStateListOf<Snapshot>() }
     val redoStack = remember { mutableStateListOf<Snapshot>() }

@@ -3,6 +3,7 @@ package com.arbdevai.sstiker
 import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
 import android.media.MediaPlayer
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -147,6 +148,16 @@ fun AnimEditorScreen(
     var soundPlayer by remember(soundFile) { mutableStateOf<MediaPlayer?>(null) }
     var soundReady by remember(soundFile) { mutableStateOf(false) }
     var soundError by remember(soundFile) { mutableStateOf(false) }
+
+    // Lapisan kembali (v1.3.8): mode tongkat/pilihan teks ditutup
+    // dulu, baru layar mundur ke detail paket.
+    BackHandler {
+        when {
+            wandMode -> wandMode = false
+            selectedTextId != null -> selectedTextId = null
+            else -> onBack()
+        }
+    }
 
     val plan = remember(source, trimStart, trimEnd, speed) {
         planFrames(

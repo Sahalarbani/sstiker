@@ -49,6 +49,43 @@ class PackLogicTest {
     }
 
     @Test
+    fun navigasiPulihSesudahRecreate() {
+        val packs = setOf("p1", "p2")
+        assertEquals("list", restoredNavTarget(null, packs))
+        assertEquals("list", restoredNavTarget("list", packs))
+        assertEquals("about", restoredNavTarget("about", packs))
+        assertEquals("detail:p1", restoredNavTarget("detail:p1", packs))
+        // Sumber editor/video hilang: jatuh ke detail paketnya.
+        assertEquals("detail:p1", restoredNavTarget("editor:p1", packs))
+        assertEquals("detail:p2", restoredNavTarget("anim:p2", packs))
+        assertEquals("detail:p2", restoredNavTarget("video:p2", packs))
+        // Paket sudah tidak ada / kunci rusak: daftar paket.
+        assertEquals("list", restoredNavTarget("detail:hilang", packs))
+        assertEquals("list", restoredNavTarget("editor:hilang", packs))
+        assertEquals("list", restoredNavTarget("ngawur", packs))
+        assertEquals("list", restoredNavTarget("", packs))
+    }
+
+    @Test
+    fun urungkanHapusMengembalikanPosisi() {
+        fun item(id: String) =
+            StickerItem(id = id, fileName = "$id.webp", sizeBytes = 1)
+        val stickers = mutableListOf(item("a"), item("b"), item("c"))
+        val deleted = stickers.removeAt(1)
+        assertTrue(reinsertDeletedSticker(stickers, deleted, 1))
+        assertEquals(listOf("a", "b", "c"), stickers.map { it.id })
+        // Urungkan dobel tidak menggandakan.
+        assertFalse(reinsertDeletedSticker(stickers, deleted, 1))
+        assertEquals(3, stickers.size)
+        // Hapus beruntun: indeks lama dijepit ke ukuran sekarang.
+        val tail = stickers.removeAt(2)
+        stickers.removeAt(1)
+        assertTrue(reinsertDeletedSticker(stickers, tail, 2))
+        assertEquals(listOf("a", "c"), stickers.map { it.id })
+        assertEquals(".trash-b-b.webp", deletedTrashName("b", "b.webp"))
+    }
+
+    @Test
     fun semVerNumerik() {
         assertTrue(compareSemVer("v1.0.0", "0.2.0") > 0)
         assertTrue(compareSemVer("0.10.0", "0.9.9") > 0)

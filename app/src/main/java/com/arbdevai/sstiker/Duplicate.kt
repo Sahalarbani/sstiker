@@ -51,8 +51,20 @@ fun sha256Hex(file: File): String? {
  * Harus dipanggil dari background thread (baca file).
  */
 fun resolveStickerHashes(pack: StickerPack, store: PackStore): List<String> =
-    pack.stickers.map { sticker ->
-        val file = store.stickerFile(pack.id, sticker.fileName)
+    resolveStickerHashes(pack.id, pack.stickers.toList(), store)
+
+/**
+ * Versi atas salinan eksplisit: hash sejajar [stickers] yang diberikan.
+ * Salinan dulu: dipanggil dari IO sementara UI bisa menghapus/menambah
+ * stiker; iterasi list hidup = kandidat crash lama (audit bagian 2).
+ */
+fun resolveStickerHashes(
+    packId: String,
+    stickers: List<StickerItem>,
+    store: PackStore,
+): List<String> =
+    stickers.map { sticker ->
+        val file = store.stickerFile(packId, sticker.fileName)
         if (sticker.imageHash.isNotBlank() &&
             file.exists() && file.length() == sticker.sizeBytes
         ) {
@@ -64,11 +76,17 @@ fun resolveStickerHashes(pack: StickerPack, store: PackStore): List<String> =
 
 /** Tulis hash hasil resolve ke item. True bila ada yang berubah. */
 fun applyStickerHashes(pack: StickerPack, hashes: List<String>): Boolean {
+    // Hash sejajar salinan saat resolve; tulis balik dicari per id,
+    // bukan per indeks, supaya hapus/tambah di tengah tidak membuat
+    // hash menempel ke stiker yang salah.
+    val snapshot = pack.stickers.toList()
     var changed = false
-    for (i in pack.stickers.indices) {
+    for (i in snapshot.indices) {
         val hash = hashes.getOrElse(i) { "" }
-        if (hash.isNotBlank() && pack.stickers[i].imageHash != hash) {
-            pack.stickers[i] = pack.stickers[i].copy(imageHash = hash)
+        if (hash.isBlank() || snapshot[i].imageHash == hash) continue
+        val idx = pack.stickers.indexOfFirst { it.id == snapshot[i].id }
+        if (idx >= 0 && pack.stickers[idx].imageHash != hash) {
+            pack.stickers[idx] = pack.stickers[idx].copy(imageHash = hash)
             changed = true
         }
     }
@@ -173,7 +191,7 @@ fun duplicateRepairRemoveIndices(
     for ((_, indices) in duplicateGroups(hashes)) {
         val keep = indices.maxWithOrNull(
             compareBy<Int>(
-                { if (stickers[it].soundFileName != null) 1 else 0 },
+                { if (stickers.getOrNull(it)?.soundFileName != null) 1 else 0 },
                 { it },
             )
         ) ?: continue

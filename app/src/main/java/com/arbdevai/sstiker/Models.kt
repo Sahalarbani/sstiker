@@ -1,5 +1,6 @@
 package com.arbdevai.sstiker
 
+import androidx.compose.runtime.mutableStateListOf
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -66,7 +67,10 @@ data class StickerPack(
     var imageDataVersion: Int = 1,
     var trayFileName: String = "tray.png",
     var trayAuto: Boolean = true,
-    val stickers: MutableList<StickerItem> = mutableListOf(),
+    // Snapshot state list (v1.3.8): mutasi UI terlihat recompose dan
+    // iterasi tidak melempar ConcurrentModificationException. Pembaca
+    // IO tetap wajib bekerja atas salinan toList() (lihat audit 1+2).
+    val stickers: MutableList<StickerItem> = mutableStateListOf(),
     val createdAt: Long = System.currentTimeMillis(),
     var animated: Boolean = false,
 )
@@ -104,9 +108,17 @@ fun stickerEncodeLimit(animated: Boolean): Int =
  * (badge Kegedean di grid). [fileSizes] sejajar urutan stiker; ukuran
  * <=0 (file hilang) bukan kegedean, itu urusan validasi isi.
  */
-fun oversizeStickerIndices(pack: StickerPack, fileSizes: List<Long>): List<Int> {
-    val limit = stickerSizeLimit(pack.animated)
-    return pack.stickers.indices.filter { i ->
+fun oversizeStickerIndices(pack: StickerPack, fileSizes: List<Long>): List<Int> =
+    oversizeStickerIndices(pack.animated, pack.stickers.toList(), fileSizes)
+
+/** Versi atas salinan eksplisit: indeks sejajar [stickers] yang diberikan. */
+fun oversizeStickerIndices(
+    animated: Boolean,
+    stickers: List<StickerItem>,
+    fileSizes: List<Long>,
+): List<Int> {
+    val limit = stickerSizeLimit(animated)
+    return stickers.indices.filter { i ->
         val size = fileSizes.getOrElse(i) { -1L }
         size > limit
     }
@@ -117,10 +129,18 @@ fun oversizeStickerIndices(pack: StickerPack, fileSizes: List<Long>): List<Int> 
  * homogen (tidak campur), ukuran per file, durasi animasi. Null = lolos.
  * [fileSizes] ukuran file aktual per stiker (0/hilang = -1 dari pemanggil).
  */
-fun validatePackContents(pack: StickerPack, fileSizes: List<Long>): String? {
-    val limit = stickerSizeLimit(pack.animated)
-    for ((i, st) in pack.stickers.withIndex()) {
-        if (st.animated != pack.animated) {
+fun validatePackContents(pack: StickerPack, fileSizes: List<Long>): String? =
+    validatePackContents(pack.animated, pack.stickers.toList(), fileSizes)
+
+/** Versi atas salinan eksplisit: sejajar [fileSizes] dari salinan yang sama. */
+fun validatePackContents(
+    animated: Boolean,
+    stickers: List<StickerItem>,
+    fileSizes: List<Long>,
+): String? {
+    val limit = stickerSizeLimit(animated)
+    for ((i, st) in stickers.withIndex()) {
+        if (st.animated != animated) {
             return "Stiker ${i + 1} jenisnya beda dari paketnya. Paket tercampur " +
                 "stiker statis dan animasi; WhatsApp mewajibkan satu paket satu " +
                 "jenis, pisahkan ke paket lain."
@@ -131,10 +151,10 @@ fun validatePackContents(pack: StickerPack, fileSizes: List<Long>): String? {
         }
         if (size > limit) {
             return "Stiker ${i + 1} kegedean: $size byte, batas WhatsApp " +
-                "$limit byte untuk paket ${if (pack.animated) "animasi" else "statis"}. " +
+                "$limit byte untuk paket ${if (animated) "animasi" else "statis"}. " +
                 "Ketuk stiker itu lalu pilih Perkecil, baru Tambah ke WhatsApp lagi."
         }
-        if (pack.animated && (st.frameCount < 2 || st.durationMs !in 1..WaSpec.ANIM_MAX_MS)) {
+        if (animated && (st.frameCount < 2 || st.durationMs !in 1..WaSpec.ANIM_MAX_MS)) {
             return "Stiker ${i + 1}: animasinya tidak valid " +
                 "(${st.frameCount} frame, ${st.durationMs} ms). Edit ulang stiker itu."
         }
@@ -160,8 +180,15 @@ data class SoundFileCheck(
  * Pesan menyebut nomor stikernya supaya user tahu yang mana diperbaiki
  * lewat menu Suara. Null = lolos.
  */
-fun validatePackSounds(pack: StickerPack, checks: List<SoundFileCheck?>): String? {
-    for ((i, st) in pack.stickers.withIndex()) {
+fun validatePackSounds(pack: StickerPack, checks: List<SoundFileCheck?>): String? =
+    validatePackSounds(pack.stickers.toList(), checks)
+
+/** Versi atas salinan eksplisit: sejajar [checks] dari salinan yang sama. */
+fun validatePackSounds(
+    stickers: List<StickerItem>,
+    checks: List<SoundFileCheck?>,
+): String? {
+    for ((i, st) in stickers.withIndex()) {
         val soundName = st.soundFileName ?: continue
         val check = checks.getOrElse(i) { null }
         if (check == null || !check.exists || check.sizeBytes <= 0) {
@@ -206,6 +233,49 @@ fun formatBytes(bytes: Long): String = when {
 }
 
 /**
+ * Tujuan navigasi sesudah activity/proses dibuat ulang (v1.3.8).
+ * Kunci tersimpan: "list", "about", "detail:<packId>",
+ * "editor:<packId>", "anim:<packId>", "video:<packId>".
+ * Sumber editor/video (bitmap/frame/Uri sesi) hanya hidup di memori,
+ * jadi sesudah recreate layar itu jatuh ke detail paketnya — bukan
+ * daftar paket — selama paketnya masih ada. Paket hilang = daftar.
+ * Murni, di-unit-test.
+ */
+fun restoredNavTarget(saved: String?, packIds: Set<String>): String {
+    if (saved.isNullOrBlank() || saved == "list") return "list"
+    if (saved == "about") return "about"
+    val parts = saved.split(":")
+    val packId = parts.getOrNull(1)
+    return if (parts[0] in setOf("detail", "editor", "anim", "video") &&
+        packId != null && packId in packIds
+    ) {
+        "detail:$packId"
+    } else {
+        "list"
+    }
+}
+
+/**
+ * Sisipkan kembali stiker yang dihapus (Urungkan) di posisi semula,
+ * dijepit ke ukuran list sekarang (hapus beruntun bisa menggeser).
+ * False bila id sudah ada (urungkan dobel tidak menggandakan).
+ * Murni atas list yang diberikan, di-unit-test.
+ */
+fun reinsertDeletedSticker(
+    stickers: MutableList<StickerItem>,
+    item: StickerItem,
+    index: Int,
+): Boolean {
+    if (stickers.any { it.id == item.id }) return false
+    stickers.add(index.coerceIn(0, stickers.size), item)
+    return true
+}
+
+/** Nama file tahan-sementara selama snackbar Urungkan tampil. */
+fun deletedTrashName(stickerId: String, fileName: String): String =
+    ".trash-$stickerId-$fileName"
+
+/**
  * Penyimpanan lokal: filesDir/packs.json + filesDir/packs/<id>/ (webp, tray.png, suara).
  * Tanpa Room. Semua akses file paket lewat sini supaya ContentProvider konsisten.
  */
@@ -224,7 +294,7 @@ class PackStore(private val filesDir: File) {
             val out = mutableListOf<StickerPack>()
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
-                val stickers = mutableListOf<StickerItem>()
+                val stickers = mutableStateListOf<StickerItem>()
                 val sArr = o.optJSONArray("stickers") ?: JSONArray()
                 for (j in 0 until sArr.length()) {
                     val s = sArr.getJSONObject(j)
@@ -277,7 +347,7 @@ class PackStore(private val filesDir: File) {
         val arr = JSONArray()
         for (p in packs) {
             val sArr = JSONArray()
-            for (s in p.stickers) {
+            for (s in p.stickers.toList()) {
                 sArr.put(
                     JSONObject()
                         .put("id", s.id)
