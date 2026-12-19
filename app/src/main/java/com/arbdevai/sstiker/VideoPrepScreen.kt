@@ -1,7 +1,6 @@
 package com.arbdevai.sstiker
 
 import android.media.MediaPlayer
-import android.net.Uri
 import android.widget.VideoView
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -74,30 +73,35 @@ class PendingVideoSound(val file: File, val info: SoundInfo)
 private fun fmtDtk(sec: Float): String = "%.1f".format(sec).replace('.', ',')
 
 /**
- * Layar persiapan video v1.3.0: pratinjau putar/jeda dengan bunyi asli
+ * Layar persiapan video: pratinjau putar/jeda dengan bunyi asli
  * (VideoView bawaan Android, tanpa dependensi baru; rotasi metadata
- * diterapkan manual karena VideoView tidak melakukannya), slider mulai +
- * durasi maks 10 detik, pilihan fps, saklar suara asli. Lanjut mengekstrak
- * frame (+audio rentang yang sama persis supaya sinkron) di background
- * dengan progres + batal yang benar-benar menghentikan mesin.
+ * diterapkan manual karena VideoView tidak melakukannya), garis
+ * waktu trim v1.4.0 (strip thumbnail + gelombang suara, jendela
+ * maks 10 detik digeser badannya/ditarik ujungnya, playhead,
+ * tombol geser halus, zoom), pilihan fps, saklar suara asli.
+ * Keadaan sesi (jendela, fps, suara, strip, potongan selesai)
+ * hidup di [VideoSession] milik AppRoot supaya stiker berikutnya
+ * dari video yang sama tidak memilih file lagi. Lanjut
+ * mengekstrak frame (+audio rentang yang sama persis supaya
+ * sinkron) di background dengan progres + batal yang
+ * benar-benar menghentikan mesin.
  */
 @Composable
 fun VideoPrepScreen(
-    uri: Uri,
+    session: VideoSession,
     onBack: () -> Unit,
-    onReady: (AnimSource, PendingVideoSound?, String?) -> Unit,
+    onReady: (AnimSource, PendingVideoSound?, String?, TrimRange) -> Unit,
     toast: (String) -> Unit,
 ) {
+    val uri = session.uri
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var info by remember(uri) { mutableStateOf<VideoInfo?>(null) }
     var probeError by remember(uri) { mutableStateOf<String?>(null) }
-    var startSec by remember(uri) { mutableFloatStateOf(0f) }
-    var durationSec by remember(uri) { mutableFloatStateOf(10f) }
-    var fpsIndex by remember(uri) {
-        mutableIntStateOf(VIDEO_FPS_CHOICES.indexOf(12).coerceAtLeast(0))
-    }
-    var useSound by remember(uri) { mutableStateOf(true) }
+    val info = session.info
+    val startSec = session.window.startMs / 1000f
+    val durationSec = session.window.durationMs / 1000f
+    var fpsIndex by remember(uri) { mutableIntStateOf(session.fpsIndex) }
+    var useSound by remember(uri) { mutableStateOf(session.useSound) }
     var playing by remember(uri) { mutableStateOf(false) }
     var positionMs by remember(uri) { mutableIntStateOf(0) }
     var previewError by remember(uri) { mutableStateOf(false) }
@@ -111,15 +115,39 @@ fun VideoPrepScreen(
     val cancelFlag = remember(uri) { AtomicBoolean(false) }
 
     LaunchedEffect(uri) {
-        when (val result = withContext(Dispatchers.IO) { VideoEngine.probe(context, uri) }) {
-            is VideoProbeResult.Success -> {
-                info = result.info
-                durationSec = minOf(10f, result.info.durationMs / 1000f)
-                useSound = result.info.hasAudio
+        if (session.info == null) {
+            when (val result = withContext(Dispatchers.IO) {
+                VideoEngine.probe(context, uri)
+            }) {
+                is VideoProbeResult.Success -> {
+                    session.info = result.info
+                    if (!session.initialized) {
+                        session.window = normalizeTrimWindow(
+                            result.info.durationMs, 0, TRIM_MAX_MS,
+                        )
+                        session.useSound = result.info.hasAudio
+                        useSound = result.info.hasAudio
+                        session.initialized = true
+                    }
+                }
+                is VideoProbeResult.Failure -> probeError = result.error.message
             }
-            is VideoProbeResult.Failure -> probeError = result.error.message
+        }
+        // Strip thumbnail + gelombang: background, sekali per sesi,
+        // di-cache di sesi untuk stiker berikutnya.
+        val inf0 = session.info
+        if (inf0 != null && !session.stripTried) {
+            session.stripTried = true
+            val (thumbs, wave) = withContext(Dispatchers.IO) {
+                loadVideoStrip(context, uri, inf0)
+            }
+            session.thumbnails = thumbs
+            session.waveform = wave
         }
     }
+    // Pilihan fps/suara ditulis balik ke sesi tiap berubah.
+    LaunchedEffect(fpsIndex) { session.fpsIndex = fpsIndex }
+    LaunchedEffect(useSound) { session.useSound = useSound }
 
     val inf = info
     val videoDurSec = (inf?.durationMs ?: 0L) / 1000f
@@ -135,8 +163,9 @@ fun VideoPrepScreen(
             // Player sudah dilepas; pratinjau berikutnya menyiapkan ulang.
         }
     }
-    // Geser slider mulai: pratinjau melompat ke titik itu.
+    // Jendela digeser: pratinjau + playhead melompat ke awalnya.
     LaunchedEffect(startMs) {
+        positionMs = startMs.toInt()
         if (inf != null) videoView?.seekTo(startMs.toInt())
     }
     // Putar hanya di dalam rentang potongan, lalu ulang dari awal rentang.
@@ -274,6 +303,7 @@ fun VideoPrepScreen(
                                 } else {
                                     "Stiker dibuat tanpa suara sesuai pilihanmu."
                                 },
+                                TrimRange(startMs, durationMs),
                             )
                             return@launch
                         }
@@ -303,10 +333,12 @@ fun VideoPrepScreen(
                                 source,
                                 PendingVideoSound(audioResult.file, audioResult.info),
                                 null,
+                                TrimRange(startMs, durationMs),
                             )
                             is VideoAudioResult.NoAudio -> onReady(
                                 source, null,
                                 "Video ini tidak punya track suara, stiker dibuat tanpa suara.",
+                                TrimRange(startMs, durationMs),
                             )
                             is VideoAudioResult.Cancelled ->
                                 toast("Pembuatan stiker video dibatalkan.")
@@ -507,33 +539,109 @@ fun VideoPrepScreen(
                     }
 
                     VideoPanel("Potongan (maks 10 detik)") {
-                        val maxStart = (videoDurSec - 0.5f).coerceAtLeast(0f)
-                        CompactSlider(
-                            label = "Mulai",
-                            valueText = "${fmtDtk(startSec)} dtk",
-                            value = startSec.coerceIn(0f, maxStart.coerceAtLeast(0.1f)),
-                            onValueChange = { v ->
-                                val rounded = (v * 10).roundToInt() / 10f
-                                startSec = rounded.coerceIn(0f, maxStart)
-                                val maxDur = minOf(10f, videoDurSec - startSec)
-                                if (durationSec > maxDur) durationSec = maxDur
-                            },
-                            valueRange = 0f..maxStart.coerceAtLeast(0.1f),
-                            enabled = !extracting && maxStart > 0f,
+                        // Angka presisi 0,1 detik: mulai-akhir-durasi.
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(Tok.Gap),
+                        ) {
+                            Text(
+                                "${fmtDtk(startSec)} - " +
+                                    "${fmtDtk(startSec + durationSec)} dtk",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Tok.Text,
+                                maxLines = 1,
+                                modifier = Modifier.weight(1f),
+                            )
+                            SmallBadge("Durasi ${fmtDtk(durationSec)} dtk")
+                            if (session.completed.isNotEmpty()) {
+                                SmallBadge("${session.completed.size} sudah jadi")
+                            }
+                        }
+                        // Zoom garis waktu untuk video menit panjang:
+                        // 10 detik tidak jadi seujung kuku.
+                        val zoomSpans = when {
+                            inf.durationMs > 60_000 -> listOf(0L, 60_000L, 30_000L)
+                            inf.durationMs > 30_000 -> listOf(0L, 30_000L)
+                            else -> listOf(0L)
+                        }
+                        val zoomIndex = session.zoomIndex
+                            .coerceIn(0, zoomSpans.lastIndex)
+                        if (zoomSpans.size > 1) {
+                            SegmentedControl(
+                                options = zoomSpans.map {
+                                    if (it == 0L) "Semua" else "${it / 1000} dtk"
+                                },
+                                selectedIndex = zoomIndex,
+                                onSelect = {
+                                    if (!extracting) session.zoomIndex = it
+                                },
+                            )
+                        }
+                        var prevRange by remember(uri) {
+                            mutableStateOf<VisibleRange?>(null)
+                        }
+                        val visibleRange = visibleRangeFor(
+                            inf.durationMs, session.window,
+                            zoomSpans[zoomIndex], prevRange,
                         )
-                        val maxDur = minOf(10f, videoDurSec - startSec).coerceAtLeast(0.1f)
-                        val minDur = minOf(0.5f, maxDur)
-                        CompactSlider(
-                            label = "Durasi",
-                            valueText = "${fmtDtk(durationSec)} dtk",
-                            value = durationSec.coerceIn(minDur, maxDur),
-                            onValueChange = { v ->
-                                val rounded = (v * 10).roundToInt() / 10f
-                                durationSec = rounded.coerceIn(minDur, maxDur)
-                            },
-                            valueRange = minDur..maxOf(maxDur, minDur + 0.1f),
-                            enabled = !extracting && maxDur > minDur,
+                        LaunchedEffect(visibleRange) { prevRange = visibleRange }
+                        VideoTimeline(
+                            window = session.window,
+                            videoDurationMs = inf.durationMs,
+                            range = visibleRange,
+                            completed = session.completed.toList(),
+                            thumbnails = session.thumbnails,
+                            waveform = session.waveform,
+                            playheadMs = positionMs.toLong(),
+                            enabled = !extracting,
+                            onWindowChange = { session.window = it },
                         )
+                        Text(
+                            "Geser badan jendela untuk pindah, tarik " +
+                                "ujungnya untuk mengubah durasi. Ketuk " +
+                                "jauh di garis waktu untuk melompat ke sana." +
+                                if (session.completed.isNotEmpty()) {
+                                    " Hijau tembus pandang = potongan " +
+                                        "yang sudah jadi stiker."
+                                } else {
+                                    ""
+                                } +
+                                if (!session.stripTried ||
+                                    (session.thumbnails.isEmpty() &&
+                                        session.waveform.isEmpty())
+                                ) {
+                                    " Strip gambar + gelombang suara " +
+                                        "sedang dimuat di latar."
+                                } else {
+                                    ""
+                                },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Tok.Muted,
+                        )
+                        // Geser halus presisi 0,1 detik.
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(Tok.GapS),
+                        ) {
+                            listOf(-1000L, -100L, 100L, 1000L).forEach { delta ->
+                                NeutralButton(
+                                    text = when (delta) {
+                                        -1000L -> "-1 dtk"
+                                        -100L -> "-0,1"
+                                        100L -> "+0,1"
+                                        else -> "+1 dtk"
+                                    },
+                                    height = Tok.ButtonHeightS,
+                                    enabled = !extracting,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        session.window = moveTrimWindow(
+                                            session.window, delta,
+                                            inf.durationMs,
+                                        )
+                                    },
+                                )
+                            }
+                        }
                         SectionTitle("Kehalusan gerak")
                         Box(Modifier.alpha(if (extracting) 0.4f else 1f)) {
                             SegmentedControl(
@@ -661,6 +769,7 @@ fun VideoPrepScreen(
                             source, null,
                             "Suara gagal diambil, stiker dibuat tanpa suara. " +
                                 "Suara bisa ditambah lewat menu Suara.",
+                            TrimRange(startMs, durationMs),
                         )
                     },
                 )

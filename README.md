@@ -129,6 +129,26 @@ video/encode animasi/perkecil: cincin progres kotak membulat mulai dari
 pojok kiri atas, persentase besar di dalam kotak, tahap nyata, dan
 strip frame menyala bergantian.
 
+## v1.4.0
+
+Bagian 3 audit navigasi/trim/info: garis waktu trim video
+menggantikan dua slider terpisah. Strip thumbnail 12 frame sampel
+kecil + gelombang suara perkiraan (dari ukuran sample audio, tanpa
+decode penuh) dimuat di latar dan di-cache per sesi, jendela potong
+maks 10 detik bisa digeser badannya dan ditarik kedua ujungnya,
+playhead berjalan di dalam jendela, angka mulai-akhir presisi 0,1
+detik, tombol geser halus -1/-0,1/+0,1/+1 detik, zoom garis waktu
+Semua/60/30 detik untuk video menit panjang, dan area garis waktu
+mengunci gestur horizontal supaya tidak rebutan scroll halaman.
+Sesi video dipertahankan di AppRoot: sesudah stiker tersimpan muncul
+tawaran "Buat stiker berikutnya dari video ini" yang kembali ke
+garis waktu yang sama tanpa memilih file lagi, jendela otomatis
+maju ke potongan berikutnya, potongan yang sudah jadi ditandai
+hijau tembus pandang dan dihitung, fps/saklar suara/zoom ikut
+dipertahankan, dan tombol "Lanjut dari video ini" di detail paket
+melanjutkan sesi yang sama. Keluar editor tanpa simpan tidak
+menandai potongan dan tidak memajukan jendela.
+
 ## v1.3.9
 
 Bagian 2 audit navigasi/trim/info: audio pratinjau editor animasi

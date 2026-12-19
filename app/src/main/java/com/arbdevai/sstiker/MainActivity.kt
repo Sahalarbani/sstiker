@@ -160,6 +160,13 @@ fun AppRoot() {
     // staging di cache; ditempel atomik saat editor Simpan, dibuang bila
     // user keluar editor tanpa simpan.
     var pendingSound by remember { mutableStateOf<PendingVideoSound?>(null) }
+    // Sesi video (v1.4.0): dipertahankan di AppRoot supaya sesudah
+    // satu stiker tersimpan user lanjut ke potongan berikutnya
+    // dari video yang sama tanpa memilih file lagi. Sesi baru
+    // hanya dibuat saat user memilih video baru.
+    var videoSession by remember { mutableStateOf<VideoSession?>(null) }
+    var showNextVideo by remember { mutableStateOf(false) }
+    var nextVideoHasMore by remember { mutableStateOf(false) }
     var animSaving by remember { mutableStateOf(false) }
     // Guard dobel submit (v1.3.9): simpan editor statis + duplikat
     // paket per id. Dibuka lagi di semua jalur keluar (sukses,
@@ -521,7 +528,38 @@ fun AppRoot() {
                                 }
                             },
                             onVideoSticker = { uri, createNewPack ->
+                                videoSession = VideoSession(
+                                    uri, pack.id, createNewPack,
+                                )
                                 screen = Screen.VideoPrep(pack.id, uri, createNewPack)
+                            },
+                            videoResumeLabel = videoSession
+                                ?.takeIf {
+                                    it.packId == pack.id && it.initialized
+                                }
+                                ?.let {
+                                    "Lanjut dari video ini" +
+                                        if (it.completed.isNotEmpty()) {
+                                            " (${it.completed.size} sudah jadi)"
+                                        } else {
+                                            ""
+                                        }
+                                },
+                            onResumeVideo = {
+                                val session = videoSession
+                                if (session != null) {
+                                    if (pack.stickers.size >= WaSpec.PACK_MAX) {
+                                        toast(
+                                            "Paket sudah penuh " +
+                                                "(${WaSpec.PACK_MAX} stiker, " +
+                                                "batas WhatsApp).",
+                                        )
+                                    } else {
+                                        screen = Screen.VideoPrep(
+                                            pack.id, session.uri, false,
+                                        )
+                                    }
+                                }
                             },
                             onEditSticker = { sticker ->
                                 scope.launch {
@@ -739,14 +777,19 @@ fun AppRoot() {
                     if (pack == null) {
                         screen = Screen.PackList
                     } else {
+                        val session = videoSession
+                            ?.takeIf { it.uri == s.uri }
+                            ?: VideoSession(s.uri, s.packId, s.createNewPack)
+                                .also { videoSession = it }
                         VideoPrepScreen(
-                            uri = s.uri,
+                            session = session,
                             onBack = { screen = Screen.PackDetail(pack.id) },
-                            onReady = { source, pending, note ->
+                            onReady = { source, pending, note, trim ->
                                 clearPendingSound()
                                 editorSource = source
                                 pendingSound = pending
-                                val target = if (s.createNewPack) {
+                                session.pendingRange = trim
+                                val target = if (session.createNewPack) {
                                     val animPack = StickerPack(
                                         id = newId(),
                                         name = (pack.name + " Animasi").take(WaSpec.NAME_MAX),
@@ -761,6 +804,11 @@ fun AppRoot() {
                                 } else {
                                     pack
                                 }
+                                // Paket tujuan dikunci ke sesi: stiker
+                                // berikutnya masuk paket yang sama,
+                                // bukan membuat paket animasi baru lagi.
+                                session.packId = target.id
+                                session.createNewPack = false
                                 note?.let { toast(it) }
                                 screen = Screen.AnimEditor(target.id, null)
                             },
@@ -801,6 +849,10 @@ fun AppRoot() {
                                 return
                             }
                             clearPendingSound()
+                            // Keluar tanpa simpan: potongan tidak
+                            // ditandai selesai, jendela tidak maju,
+                            // sesi video tetap bisa dilanjutkan.
+                            videoSession?.pendingRange = null
                             screen = Screen.PackDetail(pack.id)
                         }
                         AnimEditorScreen(
@@ -1085,6 +1137,23 @@ fun AppRoot() {
                                         refreshTray(pack)
                                         toast(outcome.message)
                                         screen = Screen.PackDetail(pack.id)
+                                        // Stiker baru dari sesi video:
+                                        // tandai potongan selesai +
+                                        // majukan jendela, lalu tawarkan
+                                        // stiker berikutnya dari video
+                                        // yang sama. Edit stiker lama
+                                        // tidak menyentuh sesi.
+                                        val session = videoSession
+                                        if (session != null &&
+                                            source.format == "video" &&
+                                            s.stickerId == null &&
+                                            session.packId == pack.id &&
+                                            session.pendingRange != null
+                                        ) {
+                                            nextVideoHasMore =
+                                                session.markPendingCompleted()
+                                            showNextVideo = true
+                                        }
                                     } else {
                                         toast(outcome.message)
                                     }
@@ -1233,6 +1302,78 @@ fun AppRoot() {
                                 duplicatePrompt = null
                                 prompt.onCancel()
                             },
+                        )
+                    },
+                    containerColor = Tok.Surface,
+                )
+            }
+            val sessionForNext = videoSession
+            if (showNextVideo && sessionForNext != null) {
+                val fmt = { ms: Long ->
+                    "%.1f".format(ms / 1000f).replace('.', ',')
+                }
+                AlertDialog(
+                    onDismissRequest = { showNextVideo = false },
+                    shape = RoundedCornerShape(Tok.Radius),
+                    title = {
+                        Text(
+                            "Stiker dari video tersimpan",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Tok.Text,
+                        )
+                    },
+                    text = {
+                        Text(
+                            if (nextVideoHasMore) {
+                                "${sessionForNext.completed.size} potongan " +
+                                    "sudah jadi dari video ini. Jendela " +
+                                    "sudah maju ke potongan berikutnya " +
+                                    "(${fmt(sessionForNext.window.startMs)}-" +
+                                    "${fmt(sessionForNext.window.endMs)} dtk), " +
+                                    "tinggal geser bila perlu."
+                            } else {
+                                "${sessionForNext.completed.size} potongan " +
+                                    "sudah jadi dan video sudah sampai " +
+                                    "akhir. Bisa ulang dari awal video " +
+                                    "atau selesai."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Tok.Muted,
+                        )
+                    },
+                    confirmButton = {
+                        PrimaryButton(
+                            text = if (nextVideoHasMore) {
+                                "Buat stiker berikutnya dari video ini"
+                            } else {
+                                "Ulang dari awal video"
+                            },
+                            height = Tok.ButtonHeightS,
+                            onClick = {
+                                showNextVideo = false
+                                if (!nextVideoHasMore) {
+                                    val videoMs =
+                                        sessionForNext.info?.durationMs ?: 0
+                                    if (videoMs > 0) {
+                                        sessionForNext.window =
+                                            normalizeTrimWindow(
+                                                videoMs, 0,
+                                                sessionForNext.window.durationMs,
+                                            )
+                                    }
+                                }
+                                screen = Screen.VideoPrep(
+                                    sessionForNext.packId,
+                                    sessionForNext.uri, false,
+                                )
+                            },
+                        )
+                    },
+                    dismissButton = {
+                        NeutralButton(
+                            text = "Selesai",
+                            height = Tok.ButtonHeightS,
+                            onClick = { showNextVideo = false },
                         )
                     },
                     containerColor = Tok.Surface,
@@ -1745,6 +1886,8 @@ private fun PackDetailScreen(
     onNewSticker: (Bitmap) -> Unit,
     onAnimatedSticker: (AnimSource, Boolean) -> Unit,
     onVideoSticker: (Uri, Boolean) -> Unit,
+    videoResumeLabel: String?,
+    onResumeVideo: () -> Unit,
     onEditSticker: (StickerItem) -> Unit,
     toast: (String) -> Unit,
 ) {
@@ -2316,6 +2459,14 @@ private fun PackDetailScreen(
                 "Butuh minimal ${WaSpec.PACK_MIN} stiker untuk ditambah ke WhatsApp.",
                 style = MaterialTheme.typography.bodySmall,
                 color = Tok.Muted,
+            )
+        }
+        if (videoResumeLabel != null) {
+            NeutralButton(
+                text = videoResumeLabel,
+                icon = Icons.Filled.Videocam,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = onResumeVideo,
             )
         }
         Row(
