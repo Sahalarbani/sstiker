@@ -101,7 +101,13 @@ fun resizeTrimEnd(
 fun nextTrimWindow(window: TrimWindow, videoDurationMs: Long): TrimWindow? {
     val remaining = videoDurationMs - window.endMs
     if (remaining < minOf(TRIM_MIN_MS, videoDurationMs)) return null
-    return normalizeTrimWindow(videoDurationMs, window.endMs, window.durationMs)
+    // Durasi dipotong ke sisa video, BUKAN jendela digeser mundur
+    // (normalizeTrimWindow menggeser masuk; di sini awal harus
+    // persis akhir potongan lama).
+    return normalizeTrimWindow(
+        videoDurationMs, window.endMs,
+        minOf(window.durationMs, remaining),
+    )
 }
 
 /** Rentang waktu yang terlihat di garis waktu saat zoom. */
