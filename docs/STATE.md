@@ -610,3 +610,24 @@
   BELUM terbukti di HP: export saat audio bunyi (berhenti, gagal
   tidak lanjut), jeda pindah aplikasi, dobel ketuk Tambah/Business,
   dobel Simpan statis, dobel Duplikat paket.
+
+- 2026-12-19 v1.4.1 BAGIAN 4 TERAKHIR MENU TENTANG VARIAN A (audit
+  AUDIT-NAVIGASI-TRIM-INFO bagian 5; pilihan user): AboutScreen
+  ditulis ulang - kartu aplikasi di atas (versi BuildConfig, Cek
+  update + unduh/pasang terverifikasi, log debug bagikan/bersihkan
+  di kartu yang sama), panduan daftar ketuk-buka di bawah (9 topik
+  existing, judul + ringkasan satu kalimat selalu terlihat, satu
+  topik terbuka dalam satu waktu), batas WhatsApp jadi tabel angka
+  ringkas dari konstanta WaSpec (formatDecimalBytes + AboutLogicTest:
+  100.000/500.000/50.000/256.000 byte desimal), bukan dinding teks.
+  Isi panduan dipertahankan akurat: suara Opus mono 48 kHz, terbukti
+  bunyi di WA 2.26.48.78 user dan penerima butuh 2.26.48.10+ (teks
+  lama "belum terbukti" di Tentang dan dialog suara dikoreksi),
+  hapus paket urutan WA dulu baru Sstiker, topik video menyebut
+  garis waktu + stiker berikutnya dari sesi yang sama. Token Gelap
+  Premium saja (tanpa literal dp/sp/warna baru), BackHandler Tentang
+  tetap. Cek update/Unduh kini nonaktif selama unduhan berjalan
+  (guard dobel kecil). versionCode 18, APP_VERSION 1.4.1.
+  BELUM terbukti di HP: tampilan kartu + ketuk-buka panduan di
+  360-412dp, Cek update dari kartu, bagikan/bersihkan log dari
+  kartu, kembali dari Tentang.

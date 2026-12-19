@@ -14,15 +14,19 @@ import android.provider.MediaStore
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,6 +34,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
@@ -259,10 +265,10 @@ fun SoundDialog(
                     "Opsional. Suara selalu disimpan sebagai .opus mono 48 kHz " +
                         "(maks ${WaSpec.SOUND_MAX_BYTES} byte dan 10 detik); file " +
                         "import format lain dan rekaman diubah otomatis ke Opus. " +
-                        "Dokumen resmi WhatsApp menyebut suara paket butuh WhatsApp " +
-                        "${WaSpec.SOUND_MIN_WA} ke atas dan versi lama mengabaikan suara " +
-                        "paketnya; tapi pemutar stiker suara di banyak HP sudah jalan, " +
-                        "jadi buktikan saja di HP kamu: tambah paket, ketuk stikernya.",
+                        "Suara paket Sstiker sudah terbukti bunyi di WhatsApp " +
+                        "2.26.48.78; penerima butuh WhatsApp ${WaSpec.SOUND_MIN_WA} " +
+                        "ke atas untuk mendengarnya, versi lebih lama mengabaikan " +
+                        "suaranya (paketnya tetap masuk).",
                     style = MaterialTheme.typography.bodySmall, color = Tok.Muted,
                 )
                 if (converting) {
@@ -612,7 +618,7 @@ fun shareDebugLog(context: Context) {
 @Composable
 fun AboutScreen(onBack: () -> Unit, toast: (String) -> Unit) {
     // v1.3.8: tanpa ini kembali dari Tentang keluar aplikasi
-    // (akar keluhan user, audit bagian 1).
+    // (akar keluhan user, audit bagian 1). Tetap di v1.4.1.
     BackHandler { onBack() }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -621,6 +627,13 @@ fun AboutScreen(onBack: () -> Unit, toast: (String) -> Unit) {
     var progress by remember { mutableIntStateOf(-1) }
     var downloaded by remember { mutableStateOf<File?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
+    // Panduan ketuk-buka (v1.4.1 varian A): satu topik terbuka
+    // dalam satu waktu supaya daftar tetap ringkas di 360-412dp.
+    var expandedTopic by remember { mutableStateOf<String?>(null) }
+
+    fun toggleTopic(title: String) {
+        expandedTopic = if (expandedTopic == title) null else title
+    }
 
     Column(
         Modifier.fillMaxSize().background(Tok.Bg).padding(Tok.Margin)
@@ -639,222 +652,362 @@ fun AboutScreen(onBack: () -> Unit, toast: (String) -> Unit) {
             )
             Text("Tentang Sstiker", style = MaterialTheme.typography.titleMedium, color = Tok.Text)
         }
-        Text(
-            "Versi ${BuildConfig.VERSION_NAME}. Editor stiker WhatsApp tanpa iklan.",
-            style = MaterialTheme.typography.bodyMedium, color = Tok.Muted,
-        )
-        AboutSection(
-            "Cara tambah ke WhatsApp",
-            "Buat paket, isi 3-30 stiker, ketuk \"Tambah ke WhatsApp\", lalu konfirmasi " +
-                "di dialog WhatsApp. Paket masuk lewat API resmi WhatsApp, bukan " +
-                "menyuntik folder. Status \"Sudah di WhatsApp\" dibaca dari whitelist resmi.",
-        )
-        AboutSection(
-            "Batas resmi WhatsApp",
-            "Stiker tepat 512x512 WebP maks ${WaSpec.STICKER_MAX_BYTES} byte " +
-                "(animasi maks ${WaSpec.ANIM_MAX_BYTES} byte / 10 detik), " +
-                "tray icon 96x96 maks ${WaSpec.TRAY_MAX_BYTES} byte, " +
-                "paket 3-30 stiker, tag emoji maks 3 per stiker, suara maks " +
-                "${WaSpec.SOUND_MAX_BYTES} byte / 10 detik. Batas ini byte desimal " +
-                "persis, bukan KB kelipatan 1024. Sstiker mengompres dengan margin " +
-                "aman di bawah batas dan memvalidasi ukuran file asli sebelum " +
-                "Tambah ke WhatsApp; kalau ada yang kegedean, pesannya menyebut " +
-                "nomor stikernya.",
-        )
-        AboutSection(
-            "Stiker dari video + suara asli",
-            "Di detail paket ketuk Video, pilih video dari galeri (atau Pilih file " +
-                "gambar/video). Atur mulai dan durasi potongan maks 10 detik, " +
-                "kehalusan gerak 10/12/15 fps, dan saklar suara asli video: " +
-                "gambar gerak dan suara aslinya diambil dari rentang yang sama " +
-                "persis, seperti stiker suara bawaan WhatsApp. Lanjut ke editor " +
-                "animasi untuk pas/penuhi, hapus background, dan teks; potongan " +
-                "dan kecepatan dikunci di editor supaya suara tetap sinkron. " +
-                "Batasnya animated WebP 512x512 maks ${WaSpec.ANIM_MAX_BYTES} byte " +
-                "dan suara maks ${WaSpec.SOUND_MAX_BYTES} byte / 10 detik. " +
-                "Video tanpa suara, atau saklar dimatikan, " +
-                "jadi stiker animasi tanpa suara. Suara bisa diganti atau " +
-                "dihapus kapan saja lewat menu Suara stiker itu. Stiker " +
-                "bersuara ditandai ikon suara kecil di thumbnail-nya.",
-        )
-        AboutSection(
-            "Suara stiker",
-            "Tiap stiker bisa punya suara .opus mono 48 kHz (dari video, " +
-                "import, atau rekam maks 10 detik; semua sumber diubah " +
-                "otomatis ke Opus, maks ${WaSpec.SOUND_MAX_BYTES} byte). " +
-                "Suara lama format .m4a diubah otomatis saat Tambah ke " +
-                "WhatsApp. " +
-                "Dokumen resmi WhatsApp menyebut suara dari paket pihak ketiga butuh " +
-                "WhatsApp ${WaSpec.SOUND_MIN_WA} ke atas dan versi lama mengabaikan " +
-                "suaranya (paketnya tetap masuk). Tapi stiker suara native sudah bunyi " +
-                "di banyak HP versi lebih lama, jadi apakah suara paket Sstiker bunyi " +
-                "di HP kamu belum terbukti sampai dites: buat paket bersuara, tambah " +
-                "ke WhatsApp, ketuk stikernya, kirim ke chat.",
-        )
-        AboutSection(
-            "Stiker animasi (GIF)",
-            "Impor GIF atau WebP animasi lewat Gambar/GIF atau Pilih file, lalu " +
-                "atur trim, kecepatan, hapus background, dan teks di editor " +
-                "animasi. Editor animasi sengaja tanpa garis luar supaya tidak " +
-                "lag; garis luar tersedia di editor statis. Paket animasi " +
-                "terpisah dari paket statis karena " +
-                "WhatsApp melarang campur dalam satu paket. Batasnya animated " +
-                "WebP 512x512 maks ${WaSpec.ANIM_MAX_BYTES} byte dan maks 10 detik; " +
-                "Sstiker menurunkan " +
-                "kualitas dan melewati frame otomatis bila terlalu besar.",
-        )
-        AboutSection(
-            "Gambar duplikat",
-            "WhatsApp hanya menampilkan satu stiker dari gambar yang sama " +
-                "persis dalam satu paket, jadi stiker satunya seolah hilang " +
-                "di tray (termasuk kalau yang baru bersuara dan yang lama " +
-                "tidak). Sstiker mengecek isi file gambar saat simpan: kalau " +
-                "sudah ada yang sama, kamu bisa ganti yang lama, tetap " +
-                "simpan keduanya, atau batal. Stiker duplikat ditandai " +
-                "tanda Duplikat di grid, dan Tambah ke WhatsApp menawarkan " +
-                "perbaiki otomatis (yang bersuara/terbaru dipertahankan).",
-        )
-        AboutSection(
-            "Stiker kegedean",
-            "Stiker yang ukuran file-nya melewati batas WhatsApp ditandai " +
-                "Kegedean merah di grid dan Tambah ke WhatsApp diblokir dengan " +
-                "pesan nomor stiker + ukurannya, supaya tidak ditolak WhatsApp " +
-                "diam-diam. Ketuk stiker itu lalu pilih Perkecil: gambar/frame " +
-                "animasi tersimpan di-encode ulang ke bawah batas, suara tetap " +
-                "sekalian diubah ke Opus. Sesudah diperkecil, Tambah ke WhatsApp lagi.",
-        )
-        AboutSection(
-            "Menghapus paket",
-            "Menghapus paket di Sstiker tidak menghapusnya di WhatsApp. " +
-                "Supaya paket tidak nyangkut sebagai paket kosong di tray, " +
-                "hapus dulu di WhatsApp lewat panel stiker > Kelola, baru " +
-                "hapus di Sstiker. Dialog hapus Sstiker mengingatkan urutan " +
-                "ini dan menyediakan tombol Buka WhatsApp bila paketnya " +
-                "sudah masuk WhatsApp. API resmi stiker tidak menyediakan " +
-                "perintah hapus/segarkan paket, jadi Sstiker memberi tahu " +
-                "WhatsApp lewat notifikasi perubahan data provider sebelum " +
-                "dan sesudah paket dihapus.",
-        )
-        AboutSection(
-            "Yang belum ada",
-            "Hapus background AI belum ada; itu roadmap berikutnya, bukan " +
-                "setengah jadi. Hapus background memakai tongkat ajaib + " +
-                "kuas manual.",
-        )
-        AboutPanel("Pembaruan") {
-        status?.let {
-            Text(it, style = MaterialTheme.typography.bodySmall, color = Tok.Muted)
-        }
-        if (progress in 0..100) {
-            LinearProgressIndicator(
-                progress = { progress / 100f },
-                color = Tok.Accent, trackColor = Tok.Surface2,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Text("Mengunduh $progress%", style = MaterialTheme.typography.bodySmall,
-                color = Tok.Muted)
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(Tok.GapS)) {
-            NeutralButton(
-                text = "Cek update",
-                height = Tok.ButtonHeightS,
-                enabled = !checking,
-                onClick = {
-                    checking = true
-                    status = "Mengecek GitHub Releases..."
-                    scope.launch {
-                        var error: String? = null
-                        val info = withContext(Dispatchers.IO) {
-                            try {
-                                Updater.checkLatest(BuildConfig.VERSION_NAME)
-                            } catch (e: Exception) {
-                                error = e.message ?: "jaringan gagal"
-                                null
-                            }
-                        }
-                        checking = false
-                        update = info
-                        status = when {
-                            error != null -> "Cek update gagal: $error"
-                            info == null -> "Sudah versi terbaru."
-                            else -> "Update v${info.version} tersedia (${formatBytes(info.sizeBytes)})."
-                        }
-                    }
-                },
-            )
-            update?.let { info ->
-                if (downloaded == null) {
-                    PrimaryButton(
-                        text = "Unduh v${info.version}",
-                        height = Tok.ButtonHeightS,
-                        onClick = {
-                            progress = 0
-                            scope.launch {
-                                try {
-                                    val file = withContext(Dispatchers.IO) {
-                                        Updater.downloadAndVerify(context, info) { p ->
-                                            progress = p
-                                        }
-                                    }
-                                    downloaded = file
-                                    progress = -1
-                                    status = "APK v${info.version} terunduh dan terverifikasi " +
-                                        "(package, versi, signature cocok)."
-                                } catch (e: Exception) {
-                                    progress = -1
-                                    status = e.message ?: "Unduhan gagal."
-                                }
-                            }
-                        },
+
+        // Kartu aplikasi di atas: versi, update, dan log debug dalam
+        // satu kartu (yang paling sering dicari tidak lagi di bawah
+        // dinding teks panduan).
+        AboutCard {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Tok.Gap),
+            ) {
+                Box(
+                    Modifier.height(Tok.TraySize).clip(RoundedCornerShape(Tok.RadiusS))
+                        .background(Tok.Surface2)
+                        .border(Tok.BorderWidth, Tok.Border, RoundedCornerShape(Tok.RadiusS))
+                        .padding(horizontal = Tok.Space16),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "S",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = Tok.Text,
                     )
-                } else {
-                    PrimaryButton(
-                        text = "Pasang update",
-                        height = Tok.ButtonHeightS,
-                        onClick = {
-                            try {
-                                Updater.install(context, downloaded!!)
-                            } catch (e: Exception) {
-                                toast(e.message ?: "Install gagal.")
-                            }
-                        },
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(Tok.Space4)) {
+                    Text(
+                        "Sstiker",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = Tok.Text,
+                    )
+                    Text(
+                        "Versi ${BuildConfig.VERSION_NAME} - editor stiker " +
+                            "WhatsApp tanpa iklan",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Tok.Muted,
                     )
                 }
             }
-        }
-        }
-        AboutPanel("Log debug") {
-        Text(
-            "Kalau gambar gagal dibaca, paket ditolak WhatsApp, atau ada yang " +
-                "aneh, bagikan log ini. Isinya hanya format, ukuran byte, batas, " +
-                "dan sebab gagal (termasuk hasil Tambah ke WhatsApp), tanpa nama " +
-                "file dan tanpa isi gambar kamu. Log dipangkas otomatis ke " +
-                "$DEBUG_LOG_MAX_LINES baris terakhir.",
-            style = MaterialTheme.typography.bodySmall, color = Tok.Muted,
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(Tok.GapS)) {
-            NeutralButton(
-                text = "Bagikan log",
-                height = Tok.ButtonHeightS,
-                modifier = Modifier.weight(1f),
-                onClick = { shareDebugLog(context) },
+            status?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = Tok.Muted)
+            }
+            if (progress in 0..100) {
+                LinearProgressIndicator(
+                    progress = { progress / 100f },
+                    color = Tok.Accent, trackColor = Tok.Surface2,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    "Mengunduh $progress%",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Tok.Muted,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(Tok.GapS)) {
+                NeutralButton(
+                    text = if (checking) "Mengecek..." else "Cek update",
+                    height = Tok.ButtonHeightS,
+                    enabled = !checking && progress < 0,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        checking = true
+                        status = "Mengecek GitHub Releases..."
+                        scope.launch {
+                            var error: String? = null
+                            val info = withContext(Dispatchers.IO) {
+                                try {
+                                    Updater.checkLatest(BuildConfig.VERSION_NAME)
+                                } catch (e: Exception) {
+                                    error = e.message ?: "jaringan gagal"
+                                    null
+                                }
+                            }
+                            checking = false
+                            update = info
+                            downloaded = null
+                            status = when {
+                                error != null -> "Cek update gagal: $error"
+                                info == null -> "Sudah versi terbaru."
+                                else -> "Update v${info.version} tersedia " +
+                                    "(${formatBytes(info.sizeBytes)})."
+                            }
+                        }
+                    },
+                )
+                update?.let { info ->
+                    if (downloaded == null) {
+                        PrimaryButton(
+                            text = "Unduh v${info.version}",
+                            height = Tok.ButtonHeightS,
+                            enabled = progress < 0,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                progress = 0
+                                scope.launch {
+                                    try {
+                                        val file = withContext(Dispatchers.IO) {
+                                            Updater.downloadAndVerify(context, info) { p ->
+                                                progress = p
+                                            }
+                                        }
+                                        downloaded = file
+                                        progress = -1
+                                        status = "APK v${info.version} terunduh dan " +
+                                            "terverifikasi (package, versi, " +
+                                            "signature cocok)."
+                                    } catch (e: Exception) {
+                                        progress = -1
+                                        status = e.message ?: "Unduhan gagal."
+                                    }
+                                }
+                            },
+                        )
+                    } else {
+                        PrimaryButton(
+                            text = "Pasang update",
+                            height = Tok.ButtonHeightS,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                try {
+                                    Updater.install(context, downloaded!!)
+                                } catch (e: Exception) {
+                                    toast(e.message ?: "Install gagal.")
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+            AboutDivider()
+            SectionTitle("Log debug")
+            Text(
+                "Kalau ada yang gagal atau aneh, bagikan log ini. Isinya " +
+                    "hanya format, ukuran byte, batas, dan sebab gagal " +
+                    "(termasuk hasil Tambah ke WhatsApp), tanpa nama file " +
+                    "dan tanpa isi gambar kamu. Log dipangkas otomatis ke " +
+                    "$DEBUG_LOG_MAX_LINES baris terakhir.",
+                style = MaterialTheme.typography.bodySmall, color = Tok.Muted,
             )
-            NeutralButton(
-                text = "Bersihkan log",
-                height = Tok.ButtonHeightS,
-                modifier = Modifier.weight(1f),
-                onClick = {
-                    DebugLog.clear(context)
-                    toast("Log debug dibersihkan.")
-                },
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(Tok.GapS)) {
+                NeutralButton(
+                    text = "Bagikan log",
+                    height = Tok.ButtonHeightS,
+                    modifier = Modifier.weight(1f),
+                    onClick = { shareDebugLog(context) },
+                )
+                NeutralButton(
+                    text = "Bersihkan log",
+                    height = Tok.ButtonHeightS,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        DebugLog.clear(context)
+                        toast("Log debug dibersihkan.")
+                    },
+                )
+            }
         }
+
+        SectionTitle("Panduan")
+        Column(
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(Tok.Radius))
+                .background(Tok.Surface)
+                .border(Tok.BorderWidth, Tok.Border, RoundedCornerShape(Tok.Radius)),
+        ) {
+            GuideTopic(
+                title = "Cara tambah ke WhatsApp",
+                summary = "Isi 3-30 stiker, ketuk Tambah, konfirmasi di WhatsApp.",
+                expanded = expandedTopic == "Cara tambah ke WhatsApp",
+                onToggle = { toggleTopic("Cara tambah ke WhatsApp") },
+            ) {
+                GuideText(
+                    "Buat paket, isi 3-30 stiker, ketuk \"Tambah ke WhatsApp\", " +
+                        "lalu konfirmasi di dialog WhatsApp. Paket masuk lewat " +
+                        "API resmi WhatsApp, bukan menyuntik folder. Status " +
+                        "\"Sudah di WhatsApp\" dibaca dari whitelist resmi.",
+                )
+            }
+            AboutDivider()
+            GuideTopic(
+                title = "Batas resmi WhatsApp",
+                summary = "512x512, batas byte desimal persis, bukan KB 1024.",
+                expanded = expandedTopic == "Batas resmi WhatsApp",
+                onToggle = { toggleTopic("Batas resmi WhatsApp") },
+            ) {
+                Column {
+                    LimitRow(
+                        "Stiker statis",
+                        "${WaSpec.STICKER_PX}x${WaSpec.STICKER_PX} WebP, " +
+                            "maks ${formatDecimalBytes(WaSpec.STICKER_MAX_BYTES)} byte",
+                    )
+                    LimitRow(
+                        "Stiker animasi",
+                        "${WaSpec.STICKER_PX}x${WaSpec.STICKER_PX} WebP, " +
+                            "maks ${formatDecimalBytes(WaSpec.ANIM_MAX_BYTES)} byte / 10 detik",
+                    )
+                    LimitRow(
+                        "Tray icon",
+                        "${WaSpec.TRAY_PX}x${WaSpec.TRAY_PX}, " +
+                            "maks ${formatDecimalBytes(WaSpec.TRAY_MAX_BYTES)} byte",
+                    )
+                    LimitRow(
+                        "Suara stiker",
+                        "Opus, maks ${formatDecimalBytes(WaSpec.SOUND_MAX_BYTES)} byte / 10 detik",
+                    )
+                    LimitRow("Isi paket", "${WaSpec.PACK_MIN}-${WaSpec.PACK_MAX} stiker")
+                    LimitRow("Tag emoji", "maks ${WaSpec.EMOJI_MAX} per stiker")
+                }
+                GuideText(
+                    "Batas ini byte desimal persis, bukan KB kelipatan 1024. " +
+                        "Sstiker mengompres dengan margin aman di bawah batas " +
+                        "dan memvalidasi ukuran file asli sebelum Tambah ke " +
+                        "WhatsApp; kalau ada yang kegedean, pesannya menyebut " +
+                        "nomor stikernya.",
+                )
+            }
+            AboutDivider()
+            GuideTopic(
+                title = "Stiker dari video + suara asli",
+                summary = "Potong maks 10 detik di garis waktu, suara ikut sinkron.",
+                expanded = expandedTopic == "Stiker dari video + suara asli",
+                onToggle = { toggleTopic("Stiker dari video + suara asli") },
+            ) {
+                GuideText(
+                    "Di detail paket ketuk Video, pilih video dari galeri " +
+                        "(atau Pilih file gambar/video). Geser jendela potong " +
+                        "di garis waktu (maks 10 detik, bisa zoom dan geser " +
+                        "halus 0,1 detik), atur kehalusan gerak 10/12/15 fps, " +
+                        "dan saklar suara asli video: gambar gerak dan suara " +
+                        "aslinya diambil dari rentang yang sama persis, seperti " +
+                        "stiker suara bawaan WhatsApp. Lanjut ke editor animasi " +
+                        "untuk pas/penuhi, hapus background, dan teks; potongan " +
+                        "dan kecepatan dikunci di editor supaya suara tetap " +
+                        "sinkron. Sesudah tersimpan, \"Buat stiker berikutnya " +
+                        "dari video ini\" kembali ke garis waktu yang sama " +
+                        "tanpa memilih file lagi. Video tanpa suara, atau " +
+                        "saklar dimatikan, jadi stiker animasi tanpa suara. " +
+                        "Suara bisa diganti atau dihapus kapan saja lewat menu " +
+                        "Suara stiker itu. Stiker bersuara ditandai ikon suara " +
+                        "kecil di thumbnail-nya.",
+                )
+            }
+            AboutDivider()
+            GuideTopic(
+                title = "Suara stiker",
+                summary = "Opus mono 48 kHz, maks " +
+                    "${formatDecimalBytes(WaSpec.SOUND_MAX_BYTES)} byte / 10 detik.",
+                expanded = expandedTopic == "Suara stiker",
+                onToggle = { toggleTopic("Suara stiker") },
+            ) {
+                GuideText(
+                    "Tiap stiker bisa punya suara .opus mono 48 kHz (dari " +
+                        "video, import, atau rekam maks 10 detik; semua sumber " +
+                        "diubah otomatis ke Opus, maks " +
+                        "${formatDecimalBytes(WaSpec.SOUND_MAX_BYTES)} byte). " +
+                        "Suara lama format .m4a diubah otomatis saat Tambah ke " +
+                        "WhatsApp. Suara paket Sstiker sudah terbukti bunyi di " +
+                        "WhatsApp 2.26.48.78; penerima butuh WhatsApp " +
+                        "${WaSpec.SOUND_MIN_WA} ke atas untuk mendengarnya, " +
+                        "versi lebih lama mengabaikan suaranya (paketnya " +
+                        "tetap masuk).",
+                )
+            }
+            AboutDivider()
+            GuideTopic(
+                title = "Stiker animasi (GIF)",
+                summary = "Impor GIF/WebP animasi; paketnya terpisah dari statis.",
+                expanded = expandedTopic == "Stiker animasi (GIF)",
+                onToggle = { toggleTopic("Stiker animasi (GIF)") },
+            ) {
+                GuideText(
+                    "Impor GIF atau WebP animasi lewat Gambar/GIF atau Pilih " +
+                        "file, lalu atur trim, kecepatan, hapus background, dan " +
+                        "teks di editor animasi. Editor animasi sengaja tanpa " +
+                        "garis luar supaya tidak lag; garis luar tersedia di " +
+                        "editor statis. Paket animasi terpisah dari paket " +
+                        "statis karena WhatsApp melarang campur dalam satu " +
+                        "paket. Batasnya animated WebP 512x512 maks " +
+                        "${formatDecimalBytes(WaSpec.ANIM_MAX_BYTES)} byte dan " +
+                        "maks 10 detik; Sstiker menurunkan kualitas dan " +
+                        "melewati frame otomatis bila terlalu besar.",
+                )
+            }
+            AboutDivider()
+            GuideTopic(
+                title = "Gambar duplikat",
+                summary = "Gambar sama persis hanya tampil satu di tray WhatsApp.",
+                expanded = expandedTopic == "Gambar duplikat",
+                onToggle = { toggleTopic("Gambar duplikat") },
+            ) {
+                GuideText(
+                    "WhatsApp hanya menampilkan satu stiker dari gambar yang " +
+                        "sama persis dalam satu paket, jadi stiker satunya " +
+                        "seolah hilang di tray (termasuk kalau yang baru " +
+                        "bersuara dan yang lama tidak). Sstiker mengecek isi " +
+                        "file gambar saat simpan: kalau sudah ada yang sama, " +
+                        "kamu bisa ganti yang lama, tetap simpan keduanya, " +
+                        "atau batal. Stiker duplikat ditandai tanda Duplikat " +
+                        "di grid, dan Tambah ke WhatsApp menawarkan perbaiki " +
+                        "otomatis (yang bersuara/terbaru dipertahankan).",
+                )
+            }
+            AboutDivider()
+            GuideTopic(
+                title = "Stiker kegedean",
+                summary = "Ditandai Kegedean merah; perbaiki lewat Perkecil.",
+                expanded = expandedTopic == "Stiker kegedean",
+                onToggle = { toggleTopic("Stiker kegedean") },
+            ) {
+                GuideText(
+                    "Stiker yang ukuran file-nya melewati batas WhatsApp " +
+                        "ditandai Kegedean merah di grid dan Tambah ke " +
+                        "WhatsApp diblokir dengan pesan nomor stiker + " +
+                        "ukurannya, supaya tidak ditolak WhatsApp diam-diam. " +
+                        "Ketuk stiker itu lalu pilih Perkecil: gambar/frame " +
+                        "animasi tersimpan di-encode ulang ke bawah batas, " +
+                        "suara tetap sekalian diubah ke Opus. Sesudah " +
+                        "diperkecil, Tambah ke WhatsApp lagi.",
+                )
+            }
+            AboutDivider()
+            GuideTopic(
+                title = "Menghapus paket",
+                summary = "Hapus di WhatsApp dulu, baru hapus di Sstiker.",
+                expanded = expandedTopic == "Menghapus paket",
+                onToggle = { toggleTopic("Menghapus paket") },
+            ) {
+                GuideText(
+                    "Menghapus paket di Sstiker tidak menghapusnya di " +
+                        "WhatsApp. Supaya paket tidak nyangkut sebagai paket " +
+                        "kosong di tray, hapus dulu di WhatsApp lewat panel " +
+                        "stiker > Kelola, baru hapus di Sstiker. Dialog hapus " +
+                        "Sstiker mengingatkan urutan ini dan menyediakan " +
+                        "tombol Buka WhatsApp bila paketnya sudah masuk " +
+                        "WhatsApp. API resmi stiker tidak menyediakan perintah " +
+                        "hapus/segarkan paket, jadi Sstiker memberi tahu " +
+                        "WhatsApp lewat notifikasi perubahan data provider " +
+                        "sebelum dan sesudah paket dihapus.",
+                )
+            }
+            AboutDivider()
+            GuideTopic(
+                title = "Yang belum ada",
+                summary = "Hapus background AI belum ada.",
+                expanded = expandedTopic == "Yang belum ada",
+                onToggle = { toggleTopic("Yang belum ada") },
+            ) {
+                GuideText(
+                    "Hapus background AI belum ada; itu roadmap berikutnya, " +
+                        "bukan setengah jadi. Hapus background memakai " +
+                        "tongkat ajaib + kuas manual.",
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun AboutPanel(title: String, content: @Composable () -> Unit) {
+private fun AboutCard(content: @Composable () -> Unit) {
     Column(
         Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(Tok.Radius))
@@ -863,16 +1016,108 @@ private fun AboutPanel(title: String, content: @Composable () -> Unit) {
             .padding(Tok.Space16),
         verticalArrangement = Arrangement.spacedBy(Tok.Gap),
     ) {
-        SectionTitle(title)
         content()
     }
 }
 
 @Composable
-private fun AboutSection(title: String, body: String) {
-    AboutPanel(title) {
-        Text(body, style = MaterialTheme.typography.bodySmall, color = Tok.Muted)
+private fun AboutDivider() {
+    Box(
+        Modifier.fillMaxWidth().height(Tok.BorderWidth).background(Tok.Border),
+    )
+}
+
+/** Satu topik panduan: judul + ringkasan selalu terlihat, isi ketuk-buka. */
+@Composable
+private fun GuideTopic(
+    title: String,
+    summary: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().clickable { onToggle() }
+                .padding(horizontal = Tok.Space16, vertical = Tok.Space12),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Tok.Gap),
+        ) {
+            Column(
+                Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(Tok.Space4),
+            ) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = Tok.Text,
+                )
+                Text(
+                    summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Tok.Muted,
+                )
+            }
+            Icon(
+                if (expanded) {
+                    Icons.Filled.KeyboardArrowUp
+                } else {
+                    Icons.Filled.KeyboardArrowDown
+                },
+                contentDescription = if (expanded) "Tutup $title" else "Buka $title",
+                tint = Tok.Muted,
+                modifier = Modifier.size(Tok.Icon),
+            )
+        }
+        AnimatedVisibility(visible = expanded) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .padding(horizontal = Tok.Space16)
+                    .padding(bottom = Tok.Space16),
+                verticalArrangement = Arrangement.spacedBy(Tok.GapS),
+            ) {
+                content()
+            }
+        }
     }
+}
+
+@Composable
+private fun GuideText(body: String) {
+    Text(body, style = MaterialTheme.typography.bodySmall, color = Tok.Muted)
+}
+
+/** Baris tabel batas: label muted kiri, angka ringkas kanan. */
+@Composable
+private fun LimitRow(label: String, value: String) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = Tok.Space8),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Tok.Gap),
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.bodySmall,
+            color = Tok.Muted,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            value,
+            style = MaterialTheme.typography.titleSmall,
+            color = Tok.Text,
+        )
+    }
+}
+
+/** Angka byte desimal dengan pemisah ribuan titik: 100000 -> "100.000". */
+internal fun formatDecimalBytes(bytes: Int): String {
+    val digits = bytes.toString()
+    val out = StringBuilder()
+    for ((index, digit) in digits.withIndex()) {
+        if (index > 0 && (digits.length - index) % 3 == 0) out.append('.')
+        out.append(digit)
+    }
+    return out.toString()
 }
 
 @Composable

@@ -129,6 +129,23 @@ video/encode animasi/perkecil: cincin progres kotak membulat mulai dari
 pojok kiri atas, persentase besar di dalam kotak, tahap nyata, dan
 strip frame menyala bergantian.
 
+## v1.4.1
+
+Bagian 4 (terakhir) audit navigasi/trim/info: menu Tentang varian A.
+Kartu aplikasi di atas berisi versi, Cek update (unduh/pasang update
+tetap terverifikasi package, versi, dan signature), dan log debug
+(bagikan/bersihkan) dalam satu kartu. Di bawahnya panduan daftar
+ketuk-buka: tiap topik menampilkan judul + satu kalimat ringkasan,
+isi lengkapnya dibuka bila diketuk (satu topik terbuka dalam satu
+waktu). Topiknya sama seperti sebelumnya: cara tambah ke WhatsApp,
+batas resmi WhatsApp (sekarang tabel angka ringkas 512x512,
+100.000/500.000/50.000/256.000 byte desimal, 3-30 stiker, tag emoji
+maks 3), video + suara asli, suara stiker Opus (terbukti bunyi di
+WhatsApp 2.26.48.78, penerima butuh 2.26.48.10 ke atas), animasi
+GIF, duplikat, kegedean, menghapus paket (hapus di WhatsApp dulu,
+baru di Sstiker), dan yang belum ada. Tombol kembali dari Tentang
+tetap kembali ke daftar paket, bukan keluar aplikasi.
+
 ## v1.4.0
 
 Bagian 3 audit navigasi/trim/info: garis waktu trim video
