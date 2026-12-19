@@ -56,7 +56,10 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -119,9 +122,14 @@ fun AnimEditorScreen(
     soundLabel: String? = null,
     lockTrimSpeed: Boolean = false,
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val totalSec = (source.totalMs / 1000f).coerceAtLeast(0.1f)
     var playing by remember { mutableStateOf(true) }
+    // Ingatan jeda lifecycle: ON_PAUSE menjeda audio+animasi,
+    // ON_RESUME melanjutkan hanya bila sebelumnya berputar dan
+    // tidak sedang export (previewShouldResume).
+    var resumeAfterPause by remember { mutableStateOf(false) }
     var planIndex by remember { mutableIntStateOf(0) }
     var trimStart by remember { mutableFloatStateOf(0f) }
     var trimEnd by remember { mutableFloatStateOf(totalSec) }
@@ -155,8 +163,24 @@ fun AnimEditorScreen(
         when {
             wandMode -> wandMode = false
             selectedTextId != null -> selectedTextId = null
+            saving -> toast("Sedang menyimpan, tunggu sebentar.")
             else -> onBack()
         }
+    }
+
+    // Pindah aplikasi/kunci layar: audio pratinjau + animasi jeda
+    // (v1.3.9). Lanjut lagi hanya bila tadi memang berputar.
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
+        if (playing) {
+            resumeAfterPause = true
+            playing = false
+        }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (previewShouldResume(resumeAfterPause, saving)) {
+            playing = true
+        }
+        resumeAfterPause = false
     }
 
     val plan = remember(source, trimStart, trimEnd, speed) {
@@ -253,7 +277,15 @@ fun AnimEditorScreen(
     val selectedText = texts.firstOrNull { it.id == selectedTextId }
 
     fun save() {
-        if (saving) return
+        if (saving) {
+            DebugLog.log(context, "simpan", "animasi dobel diabaikan")
+            return
+        }
+        // Audio pratinjau berhenti SEBELUM overlay export tampil
+        // (v1.3.9) dan tidak lanjut otomatis sesudah gagal: user
+        // tekan play lagi bila mau.
+        playing = false
+        resumeAfterPause = false
         saving = true
         saveStage = "Menyiapkan frame"
         saveDetail = "Frame 0 dari ${plan.size} · target maks " +
@@ -306,7 +338,13 @@ fun AnimEditorScreen(
             AppIconButton(
                 icon = Icons.Filled.ArrowBack,
                 contentDescription = "Kembali",
-                onClick = onBack,
+                onClick = {
+                    if (saving) {
+                        toast("Sedang menyimpan, tunggu sebentar.")
+                    } else {
+                        onBack()
+                    }
+                },
                 tint = Tok.Text,
             )
             Column(Modifier.weight(1f)) {
@@ -407,7 +445,12 @@ fun AnimEditorScreen(
         ) {
             Box(
                 Modifier.size(Tok.ToolBtn).clip(CircleShape).background(Tok.Accent)
-                    .clickable { playing = !playing },
+                    .clickable {
+                        if (!saving) {
+                            resumeAfterPause = false
+                            playing = !playing
+                        }
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(

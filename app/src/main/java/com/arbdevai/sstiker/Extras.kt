@@ -56,6 +56,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -156,8 +158,17 @@ fun SoundDialog(
     }
 
     fun stopPlayer() {
-        player?.stop(); player?.release(); player = null
+        try {
+            player?.stop()
+        } catch (e: Exception) {
+            // Player belum siap/sudah berhenti; release tetap jalan.
+        }
+        player?.release(); player = null
     }
+
+    // Pindah aplikasi/kunci layar: pratinjau suara berhenti dan
+    // tidak lanjut sendiri (v1.3.9, pola sama editor animasi).
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { stopPlayer() }
 
     fun applySound(info: SoundInfo) {
         val updated = current.copy(
@@ -271,6 +282,7 @@ fun SoundDialog(
                     Row(horizontalArrangement = Arrangement.spacedBy(Tok.GapS)) {
                         NeutralButton(
                             text = "Putar",
+                            enabled = !converting && !recording,
                             icon = Icons.Filled.PlayArrow,
                             height = Tok.ButtonHeightS,
                             onClick = {
@@ -314,7 +326,9 @@ fun SoundDialog(
                         text = "Import",
                         icon = Icons.Filled.UploadFile,
                         height = Tok.ButtonHeightS,
+                        enabled = !converting && !recording,
                         onClick = {
+                            stopPlayer()
                             importPicker.launch(arrayOf("audio/*"))
                         },
                     )
@@ -341,7 +355,11 @@ fun SoundDialog(
                             text = "Rekam",
                             icon = Icons.Filled.Mic,
                             height = Tok.ButtonHeightS,
-                            onClick = { micPermission.launch(Manifest.permission.RECORD_AUDIO) },
+                            enabled = !converting,
+                            onClick = {
+                                stopPlayer()
+                                micPermission.launch(Manifest.permission.RECORD_AUDIO)
+                            },
                         )
                     }
                 }

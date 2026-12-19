@@ -271,6 +271,34 @@ fun reinsertDeletedSticker(
     return true
 }
 
+/**
+ * Keputusan guard dobel submit (v1.3.9). ACQUIRE = ketukan pertama,
+ * kunci in-flight. CONTINUE = kelanjutan operasi yang sama (mis.
+ * keputusan dialog duplikat sesudah Tambah ke WhatsApp), guard tetap
+ * terkunci. IGNORE = ketukan dobel selagi operasi berjalan, diabaikan
+ * + dicatat log. Murni, di-unit-test.
+ */
+enum class SubmitGuardDecision { ACQUIRE, CONTINUE, IGNORE }
+
+fun submitGuardDecision(
+    inFlight: Boolean,
+    continuation: Boolean = false,
+): SubmitGuardDecision = when {
+    !inFlight -> SubmitGuardDecision.ACQUIRE
+    continuation -> SubmitGuardDecision.CONTINUE
+    else -> SubmitGuardDecision.IGNORE
+}
+
+/**
+ * Pratinjau audio/animasi editor boleh lanjut sesudah lifecycle
+ * ON_PAUSE -> ON_RESUME hanya bila sebelumnya memang berputar dan
+ * tidak sedang export/simpan (v1.3.9): export yang gagal tidak
+ * menghidupkan audio sendiri, user tekan play lagi bila mau.
+ * Murni, di-unit-test.
+ */
+fun previewShouldResume(wasPlayingBeforePause: Boolean, saving: Boolean): Boolean =
+    wasPlayingBeforePause && !saving
+
 /** Nama file tahan-sementara selama snackbar Urungkan tampil. */
 fun deletedTrashName(stickerId: String, fileName: String): String =
     ".trash-$stickerId-$fileName"

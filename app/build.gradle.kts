@@ -13,8 +13,8 @@ android {
         applicationId = "com.arbdevai.sstiker"
         minSdk = 26
         targetSdk = 34
-        versionCode = 15
-        versionName = "1.3.8"
+        versionCode = 16
+        versionName = "1.3.9"
         vectorDrawables { useSupportLibrary = true }
     }
 

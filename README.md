@@ -128,3 +128,16 @@ dipangkas otomatis ke 200 baris terakhir. Layar proses penuh saat ekstrak
 video/encode animasi/perkecil: cincin progres kotak membulat mulai dari
 pojok kiri atas, persentase besar di dalam kotak, tahap nyata, dan
 strip frame menyala bergantian.
+
+## v1.3.9
+
+Bagian 2 audit navigasi/trim/info: audio pratinjau editor animasi
+berhenti saat Simpan/export dimulai (tidak lanjut otomatis sesudah
+gagal) dan jeda saat aplikasi ditinggalkan (ON_PAUSE; lanjut hanya
+bila tadi berputar dan tidak sedang export). Pola sama di dialog
+suara (berhenti saat import/rekam/pindah aplikasi) dan pratinjau
+video. Guard dobel submit: Tambah ke WhatsApp/Business terkunci
+selama menyiapkan, dialog duplikat menunggu keputusan, dan layar
+WhatsApp terbuka (tombol nonaktif bertuliskan Menyiapkan...), simpan
+editor statis dan duplikat paket juga terkunci; ketukan dobel
+diabaikan dan dicatat di log debug.

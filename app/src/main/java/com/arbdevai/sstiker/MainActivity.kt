@@ -161,6 +161,11 @@ fun AppRoot() {
     // user keluar editor tanpa simpan.
     var pendingSound by remember { mutableStateOf<PendingVideoSound?>(null) }
     var animSaving by remember { mutableStateOf(false) }
+    // Guard dobel submit (v1.3.9): simpan editor statis + duplikat
+    // paket per id. Dibuka lagi di semua jalur keluar (sukses,
+    // gagal, dialog duplikat batal) lewat finally/cancel di bawah.
+    var staticSaving by remember { mutableStateOf(false) }
+    val duplicatingPackIds = remember { mutableStateListOf<String>() }
     var duplicatePrompt by remember { mutableStateOf<DuplicatePrompt?>(null) }
     var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
     LaunchedEffect(Unit) {
@@ -374,6 +379,7 @@ fun AppRoot() {
                 is Screen.PackList -> PackListScreen(
                     packs = packs,
                     store = store,
+                    duplicatingPackIds = duplicatingPackIds,
                     availableUpdate = availableUpdate,
                     onAbout = { screen = Screen.About },
                     onOpen = { screen = Screen.PackDetail(it) },
@@ -399,59 +405,74 @@ fun AppRoot() {
                         toast("Paket \"${pack.name}\" dihapus dari Sstiker.")
                     },
                     onDuplicate = { pack ->
+                        if (submitGuardDecision(
+                                pack.id in duplicatingPackIds,
+                            ) == SubmitGuardDecision.IGNORE
+                        ) {
+                            DebugLog.log(
+                                context, "paket",
+                                "duplikat dobel diabaikan id=${pack.id}",
+                            )
+                            return@PackListScreen
+                        }
+                        duplicatingPackIds.add(pack.id)
                         val srcStickers = pack.stickers.toList()
                         val srcTray = pack.trayFileName
                         scope.launch {
-                            val copy = try {
-                                withContext(Dispatchers.IO) {
-                                val newPack = StickerPack(
-                                    id = newId(),
-                                    name = (pack.name + " salinan").take(WaSpec.NAME_MAX),
-                                    publisher = pack.publisher,
-                                    trayAuto = pack.trayAuto,
-                                    animated = pack.animated,
-                                )
-                                val dir = store.packDir(newPack.id).apply { mkdirs() }
-                                val srcDir = store.packDir(pack.id)
-                                File(srcDir, srcTray)
-                                    .takeIf { it.exists() }
-                                    ?.copyTo(File(dir, newPack.trayFileName), overwrite = true)
-                                for (st in srcStickers) {
-                                    val nid = newId()
-                                    val nf = "$nid.webp"
-                                    File(srcDir, st.fileName).takeIf { it.exists() }
-                                        ?.copyTo(File(dir, nf), overwrite = true)
-                                    var soundName: String? = null
-                                    st.soundFileName?.let { sn ->
-                                        val ext = sn.substringAfterLast('.')
-                                        val nn = "sound_$nid.$ext"
-                                        val srcSound = File(srcDir, sn)
-                                        if (srcSound.exists()) {
-                                            srcSound.copyTo(File(dir, nn), overwrite = true)
-                                            soundName = nn
-                                        }
-                                    }
-                                    newPack.stickers.add(
-                                        if (soundName != null) {
-                                            st.copy(id = nid, fileName = nf, soundFileName = soundName)
-                                        } else {
-                                            st.copy(
-                                                id = nid, fileName = nf, soundFileName = null,
-                                                soundSizeBytes = 0, soundDurationMs = 0,
-                                            )
-                                        }
+                            try {
+                                val copy = try {
+                                    withContext(Dispatchers.IO) {
+                                    val newPack = StickerPack(
+                                        id = newId(),
+                                        name = (pack.name + " salinan").take(WaSpec.NAME_MAX),
+                                        publisher = pack.publisher,
+                                        trayAuto = pack.trayAuto,
+                                        animated = pack.animated,
                                     )
+                                    val dir = store.packDir(newPack.id).apply { mkdirs() }
+                                    val srcDir = store.packDir(pack.id)
+                                    File(srcDir, srcTray)
+                                        .takeIf { it.exists() }
+                                        ?.copyTo(File(dir, newPack.trayFileName), overwrite = true)
+                                    for (st in srcStickers) {
+                                        val nid = newId()
+                                        val nf = "$nid.webp"
+                                        File(srcDir, st.fileName).takeIf { it.exists() }
+                                            ?.copyTo(File(dir, nf), overwrite = true)
+                                        var soundName: String? = null
+                                        st.soundFileName?.let { sn ->
+                                            val ext = sn.substringAfterLast('.')
+                                            val nn = "sound_$nid.$ext"
+                                            val srcSound = File(srcDir, sn)
+                                            if (srcSound.exists()) {
+                                                srcSound.copyTo(File(dir, nn), overwrite = true)
+                                                soundName = nn
+                                            }
+                                        }
+                                        newPack.stickers.add(
+                                            if (soundName != null) {
+                                                st.copy(id = nid, fileName = nf, soundFileName = soundName)
+                                            } else {
+                                                st.copy(
+                                                    id = nid, fileName = nf, soundFileName = null,
+                                                    soundSizeBytes = 0, soundDurationMs = 0,
+                                                )
+                                            }
+                                        )
+                                    }
+                                    newPack
+                                    }
+                                } catch (e: Exception) {
+                                    DebugLog.log(context, "paket", "duplikat gagal exception=${e.javaClass.simpleName}")
+                                    toast("Duplikat paket gagal: ${e.message ?: "penyimpanan bermasalah"}")
+                                    return@launch
                                 }
-                                newPack
-                                }
-                            } catch (e: Exception) {
-                                DebugLog.log(context, "paket", "duplikat gagal exception=${e.javaClass.simpleName}")
-                                toast("Duplikat paket gagal: ${e.message ?: "penyimpanan bermasalah"}")
-                                return@launch
+                                packs.add(0, copy)
+                                persist()
+                                toast("Paket diduplikat: \"${copy.name}\".")
+                            } finally {
+                                duplicatingPackIds.remove(pack.id)
                             }
-                            packs.add(0, copy)
-                            persist()
-                            toast("Paket diduplikat: \"${copy.name}\".")
                         }
                     },
                     toast = ::toast,
@@ -548,14 +569,28 @@ fun AppRoot() {
                             initial = bmp,
                             title = if (s.stickerId == null) "Stiker baru" else "Edit stiker",
                             toast = ::toast,
+                            saving = staticSaving,
                             onBack = { screen = Screen.PackDetail(pack.id) },
                             onSave = { rendered ->
+                                if (submitGuardDecision(
+                                        staticSaving,
+                                    ) == SubmitGuardDecision.IGNORE
+                                ) {
+                                    DebugLog.log(
+                                        context, "simpan",
+                                        "statis dobel diabaikan",
+                                    )
+                                    return@EditorScreen
+                                }
+                                staticSaving = true
                                 scope.launch {
+                                  try {
                                     val result = withContext(Dispatchers.IO) {
                                         ImageOps.encodeStickerWebp(rendered)
                                     }
                                     if (result == null) {
                                         // Tetap di editor supaya hasil edit tidak hilang.
+                                        staticSaving = false
                                         toast("Gagal: gambar tidak bisa dikompres ke <=${WaSpec.STICKER_ENCODE_MAX_BYTES} byte pada 512x512. Coba potong/zoom lebih dekat atau kurangi detail, lalu Simpan lagi.")
                                         return@launch
                                     }
@@ -640,11 +675,16 @@ fun AppRoot() {
                                                         }
                                                     }
                                                 }
+                                            } catch (e: CancellationException) {
+                                                staticSaving = false
+                                                throw e
                                             } catch (e: Exception) {
+                                                staticSaving = false
                                                 DebugLog.log(context, "simpan", "gagal exception=${e.javaClass.simpleName}")
                                                 toast("Stiker gagal disimpan: ${e.message ?: "penyimpanan bermasalah"}. Hasil edit masih di editor, coba Simpan lagi.")
                                                 return@launch
                                             }
+                                            staticSaving = false
                                             refreshTray(pack)
                                             toast("Stiker tersimpan: ${formatBytes(result.bytes.size.toLong())} (kualitas WebP ${result.quality}).")
                                             screen = Screen.PackDetail(pack.id)
@@ -665,6 +705,7 @@ fun AppRoot() {
                                             onReplace = { doSave(replace = true) },
                                             onKeepBoth = { doSave(replace = false) },
                                             onCancel = {
+                                                staticSaving = false
                                                 toast(
                                                     "Simpan dibatalkan; hasil edit " +
                                                         "masih di editor.",
@@ -672,6 +713,22 @@ fun AppRoot() {
                                             },
                                         )
                                     }
+                                  } catch (e: CancellationException) {
+                                    staticSaving = false
+                                    throw e
+                                  } catch (e: Exception) {
+                                    staticSaving = false
+                                    DebugLog.log(
+                                        context, "simpan",
+                                        "statis gagal " +
+                                            "exception=${e.javaClass.simpleName}",
+                                    )
+                                    toast(
+                                        "Stiker gagal disimpan: " +
+                                            "${e.message ?: "penyimpanan bermasalah"}. " +
+                                            "Hasil edit masih di editor, coba Simpan lagi.",
+                                    )
+                                  }
                                 }
                             },
                         )
@@ -759,7 +816,20 @@ fun AppRoot() {
                             soundLabel = soundLabel,
                             lockTrimSpeed = source.format == "video",
                             onSave = { result ->
-                                if (animSaving) return@AnimEditorScreen
+                                if (submitGuardDecision(
+                                        animSaving,
+                                    ) == SubmitGuardDecision.IGNORE
+                                ) {
+                                    DebugLog.log(
+                                        context, "simpan",
+                                        "animasi dobel diabaikan",
+                                    )
+                                    return@AnimEditorScreen
+                                }
+                                // Guard terkunci sejak cek duplikat,
+                                // termasuk selagi dialog duplikat
+                                // menunggu keputusan; batal membukanya.
+                                animSaving = true
                                 // Penjaga duplikat (v1.3.4): hash isi WebP
                                 // hasil encode vs stiker lain di paket ini.
                                 // Berlaku editor animasi + hasil video
@@ -1021,6 +1091,7 @@ fun AppRoot() {
                                 }
                                 }
                                 scope.launch {
+                                  try {
                                     val dupSnapshot = pack.stickers.toList()
                                     val dupIndex = withContext(Dispatchers.IO) {
                                         val hashes = resolveStickerHashes(
@@ -1044,6 +1115,7 @@ fun AppRoot() {
                                             onReplace = { doAnimSave(dup.id) },
                                             onKeepBoth = { doAnimSave(null) },
                                             onCancel = {
+                                                animSaving = false
                                                 toast(
                                                     "Simpan dibatalkan; hasil edit " +
                                                         "dan suara tetap di editor.",
@@ -1051,6 +1123,23 @@ fun AppRoot() {
                                             },
                                         )
                                     }
+                                  } catch (e: CancellationException) {
+                                    animSaving = false
+                                    throw e
+                                  } catch (e: Exception) {
+                                    animSaving = false
+                                    DebugLog.log(
+                                        context, "simpan",
+                                        "animasi cek duplikat gagal " +
+                                            "exception=${e.javaClass.simpleName}",
+                                    )
+                                    toast(
+                                        "Stiker animasi gagal disimpan: " +
+                                            "${e.message ?: "penyimpanan bermasalah"}. " +
+                                            "Hasil edit dan suara tetap di " +
+                                            "editor, coba Simpan lagi.",
+                                    )
+                                  }
                                 }
                             },
                         )
@@ -1157,6 +1246,7 @@ fun AppRoot() {
 private fun PackListScreen(
     packs: List<StickerPack>,
     store: PackStore,
+    duplicatingPackIds: List<String>,
     availableUpdate: UpdateInfo?,
     onAbout: () -> Unit,
     onOpen: (String) -> Unit,
@@ -1291,6 +1381,7 @@ private fun PackListScreen(
                 ) {
                     items(packs, key = { it.id }) { pack ->
                         PackRow(pack, store, onOpen = { onOpen(pack.id) },
+                            duplicating = pack.id in duplicatingPackIds,
                             onDelete = { deleteTarget = pack },
                             onDuplicate = { onDuplicate(pack) })
                     }
@@ -1410,6 +1501,7 @@ private fun PackListScreen(
 private fun PackRow(
     pack: StickerPack, store: PackStore,
     onOpen: () -> Unit, onDelete: () -> Unit, onDuplicate: () -> Unit,
+    duplicating: Boolean = false,
 ) {
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
@@ -1480,11 +1572,16 @@ private fun PackRow(
                 DropdownMenuItem(
                     text = {
                         Text(
-                            "Duplikat paket",
+                            if (duplicating) {
+                                "Menduplikat..."
+                            } else {
+                                "Duplikat paket"
+                            },
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Tok.Text,
+                            color = if (duplicating) Tok.Muted else Tok.Text,
                         )
                     },
+                    enabled = !duplicating,
                     leadingIcon = {
                         Icon(
                             Icons.Filled.ContentCopy,
@@ -1672,6 +1769,12 @@ private fun PackDetailScreen(
     var shrinkDetail by remember { mutableStateOf("") }
     var shrinkFraction by remember { mutableStateOf<Float?>(null) }
     var waDuplicate by remember { mutableStateOf<Pair<String, String>?>(null) }
+    // Guard dobel Tambah ke WA/Business (v1.3.9): terkunci sejak
+    // ketukan pertama, termasuk selagi dialog duplikat menunggu
+    // keputusan dan selagi layar WhatsApp terbuka; dibuka di semua
+    // jalur keluar (blokir validasi, batal dialog, gagal intent,
+    // hasil intent kembali).
+    var addingToWa by remember { mutableStateOf(false) }
     var duplicateStickerWarn by remember { mutableStateOf<StickerItem?>(null) }
     var deleteConfirm by remember { mutableStateOf<StickerItem?>(null) }
 
@@ -1869,6 +1972,7 @@ private fun PackDetailScreen(
     val addToWa = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
+        addingToWa = false
         refreshTick++
         val error = result.data?.getStringExtra("validation_error")
         val sizes = pack.stickers.toList().joinToString(",") { st ->
@@ -1897,7 +2001,22 @@ private fun PackDetailScreen(
         }
     }
 
-    fun startAdd(targetPackage: String, skipDuplicateCheck: Boolean = false) {
+    fun startAdd(
+        targetPackage: String,
+        skipDuplicateCheck: Boolean = false,
+        continuation: Boolean = false,
+    ) {
+        when (submitGuardDecision(addingToWa, continuation)) {
+            SubmitGuardDecision.IGNORE -> {
+                DebugLog.log(
+                    context, "wa",
+                    "tambah dobel diabaikan target=$targetPackage",
+                )
+                return
+            }
+            SubmitGuardDecision.ACQUIRE -> addingToWa = true
+            SubmitGuardDecision.CONTINUE -> Unit
+        }
         // Salinan: hapus stiker bersamaan tidak mengubah daftar yang
         // sedang divalidasi/dibaca IO di bawah.
         val snapshot = pack.stickers.toList()
@@ -1909,6 +2028,7 @@ private fun PackDetailScreen(
         }
         val limit = stickerSizeLimit(pack.animated)
         fun blocked(reason: String) {
+            addingToWa = false
             DebugLog.log(
                 context, "wa",
                 "tambah diblokir target=$targetPackage sebab=$reason " +
@@ -1939,138 +2059,166 @@ private fun PackDetailScreen(
             toast("Peringatan: spesifikasi resmi menyebut maks ${WaSpec.APP_PACKS_MAX} paket per aplikasi; WhatsApp bisa menolak paket ini.")
         }
         scope.launch {
-            // Penjaga duplikat: paket lama yang sudah terlanjur berisi
-            // gambar sama persis diperingatkan sebelum intent, dengan
-            // pilihan perbaiki otomatis atau lanjut apa adanya.
-            if (!skipDuplicateCheck) {
-                val summary = withContext(Dispatchers.IO) {
-                    val dupSnapshot = pack.stickers.toList()
-                    val hashes = resolveStickerHashes(
-                        pack.id, dupSnapshot, store,
-                    )
-                    if (applyStickerHashes(pack, hashes)) onPersistOnly()
-                    if (duplicateGroups(hashes).isEmpty()) {
-                        null
-                    } else {
-                        duplicateSummaryText(dupSnapshot, hashes)
-                    }
-                }
-                if (summary != null) {
-                    DebugLog.log(
-                        context, "wa",
-                        "tambah menunggu keputusan duplikat target=$targetPackage " +
-                            "ukuran=[${fileSizes.joinToString(",")}] batas=$limit",
-                    )
-                    waDuplicate = targetPackage to summary
-                    return@launch
-                }
-            }
-            // Migrasi suara lama (m4a/stereo/kegedean) ke Ogg Opus mono
-            // 48 kHz sebelum intent, atomik per paket: paket user yang
-            // sekarang ditolak WA bisa masuk tanpa buat ulang. Proses
-            // ditampilkan jujur lewat layar proses cincin kotak.
-            val migration = try {
-                convertingSound = true
-                shrinkStage = "Mengubah suara ke Opus"
-                shrinkDetail = "Suara lama diubah ke Ogg Opus mono 48 kHz"
-                shrinkFraction = 0f
-                withContext(Dispatchers.IO) {
-                    migratePackSoundsToOpus(context, pack, store) { done, total ->
-                        shrinkDetail = "Suara ${done + 1} dari $total " +
-                            "diubah ke Ogg Opus mono 48 kHz"
-                        shrinkFraction = if (total > 0) {
-                            done.toFloat() / total
+            var handedOffToWa = false
+            try {
+                // Penjaga duplikat: paket lama yang sudah terlanjur berisi
+                // gambar sama persis diperingatkan sebelum intent, dengan
+                // pilihan perbaiki otomatis atau lanjut apa adanya.
+                if (!skipDuplicateCheck) {
+                    val summary = withContext(Dispatchers.IO) {
+                        val dupSnapshot = pack.stickers.toList()
+                        val hashes = resolveStickerHashes(
+                            pack.id, dupSnapshot, store,
+                        )
+                        if (applyStickerHashes(pack, hashes)) onPersistOnly()
+                        if (duplicateGroups(hashes).isEmpty()) {
+                            null
                         } else {
-                            1f
+                            duplicateSummaryText(dupSnapshot, hashes)
                         }
                     }
-                }
-            } finally {
-                convertingSound = false
-                shrinkStage = ""
-                shrinkDetail = ""
-                shrinkFraction = null
-            }
-            if (migration.error != null) {
-                blocked(migration.error)
-                return@launch
-            }
-            if (migration.convertedCount > 0) {
-                val aliveIds = pack.stickers.toList().map { it.id }.toSet()
-                pack.stickers.clear()
-                pack.stickers.addAll(
-                    migration.stickers.filter { it.id in aliveIds },
-                )
-                onChanged()
-                WaHelper.notifyPackChanged(context, pack.id)
-                DebugLog.log(
-                    context, "wa",
-                    "suara dikonversi ke opus jumlah=${migration.convertedCount} " +
-                        "suara=[${soundLogSummary()}] " +
-                        "versi=${pack.imageDataVersion}",
-                )
-                toast(
-                    "${migration.convertedCount} suara diubah ke Opus mono " +
-                        "supaya diterima WhatsApp."
-                )
-            }
-            // File suara dicek aktual (ada + nama aman + magic cocok
-            // ekstensi + ukuran <=256.000 + durasi terbaca) di background
-            // sebelum intent, supaya suara rusak ketahuan di sini dengan
-            // nomor stikernya, bukan ditolak WhatsApp diam-diam.
-            val soundSnapshot = pack.stickers.toList()
-            val soundError = withContext(Dispatchers.IO) {
-                val checks = soundSnapshot.map { st ->
-                    val soundName = st.soundFileName ?: return@map null
-                    val f = store.stickerFile(pack.id, soundName)
-                    if (!f.exists()) {
-                        SoundFileCheck(exists = false, sizeBytes = 0, durationMs = 0)
-                    } else {
-                        val header = OpusSoundOps.readHeader(f)
-                        val magic = soundMagic(header)
-                        val ext = soundName.substringAfterLast('.', "")
-                            .lowercase()
-                        SoundFileCheck(
-                            exists = true,
-                            sizeBytes = f.length(),
-                            durationMs = SoundOps.probeDurationMs(f),
-                            magicOk = (ext == "opus" &&
-                                magic == SoundMagic.OGG_OPUS) ||
-                                (ext == "m4a" &&
-                                    magic == SoundMagic.MP4_FTYP),
-                            channels = if (ext == "opus") {
-                                opusHeadChannels(header)
-                            } else {
-                                0
-                            },
+                    if (summary != null) {
+                        DebugLog.log(
+                            context, "wa",
+                            "tambah menunggu keputusan duplikat target=$targetPackage " +
+                                "ukuran=[${fileSizes.joinToString(",")}] batas=$limit",
                         )
+                        waDuplicate = targetPackage to summary
+                        return@launch
                     }
                 }
-                validatePackSounds(soundSnapshot, checks)
-            }
-            if (soundError != null) {
-                blocked(soundError)
-                return@launch
-            }
-            DebugLog.log(
-                context, "wa",
-                "tambah dimulai target=$targetPackage " +
-                    "ukuran=[${fileSizes.joinToString(",")}] batas=$limit " +
-                    "suara=[${soundLogSummary()}] " +
-                    "tray=$traySize animasi=${pack.animated} " +
-                    "versi=${pack.imageDataVersion}",
-            )
-            try {
-                addToWa.launch(WaHelper.addPackIntent(pack, targetPackage))
-            } catch (e: Exception) {
+                // Migrasi suara lama (m4a/stereo/kegedean) ke Ogg Opus mono
+                // 48 kHz sebelum intent, atomik per paket: paket user yang
+                // sekarang ditolak WA bisa masuk tanpa buat ulang. Proses
+                // ditampilkan jujur lewat layar proses cincin kotak.
+                val migration = try {
+                    convertingSound = true
+                    shrinkStage = "Mengubah suara ke Opus"
+                    shrinkDetail = "Suara lama diubah ke Ogg Opus mono 48 kHz"
+                    shrinkFraction = 0f
+                    withContext(Dispatchers.IO) {
+                        migratePackSoundsToOpus(context, pack, store) { done, total ->
+                            shrinkDetail = "Suara ${done + 1} dari $total " +
+                                "diubah ke Ogg Opus mono 48 kHz"
+                            shrinkFraction = if (total > 0) {
+                                done.toFloat() / total
+                            } else {
+                                1f
+                            }
+                        }
+                    }
+                } finally {
+                    convertingSound = false
+                    shrinkStage = ""
+                    shrinkDetail = ""
+                    shrinkFraction = null
+                }
+                if (migration.error != null) {
+                    blocked(migration.error)
+                    return@launch
+                }
+                if (migration.convertedCount > 0) {
+                    val aliveIds = pack.stickers.toList().map { it.id }.toSet()
+                    pack.stickers.clear()
+                    pack.stickers.addAll(
+                        migration.stickers.filter { it.id in aliveIds },
+                    )
+                    onChanged()
+                    WaHelper.notifyPackChanged(context, pack.id)
+                    DebugLog.log(
+                        context, "wa",
+                        "suara dikonversi ke opus jumlah=${migration.convertedCount} " +
+                            "suara=[${soundLogSummary()}] " +
+                            "versi=${pack.imageDataVersion}",
+                    )
+                    toast(
+                        "${migration.convertedCount} suara diubah ke Opus mono " +
+                            "supaya diterima WhatsApp."
+                    )
+                }
+                // File suara dicek aktual (ada + nama aman + magic cocok
+                // ekstensi + ukuran <=256.000 + durasi terbaca) di background
+                // sebelum intent, supaya suara rusak ketahuan di sini dengan
+                // nomor stikernya, bukan ditolak WhatsApp diam-diam.
+                val soundSnapshot = pack.stickers.toList()
+                val soundError = withContext(Dispatchers.IO) {
+                    val checks = soundSnapshot.map { st ->
+                        val soundName = st.soundFileName ?: return@map null
+                        val f = store.stickerFile(pack.id, soundName)
+                        if (!f.exists()) {
+                            SoundFileCheck(exists = false, sizeBytes = 0, durationMs = 0)
+                        } else {
+                            val header = OpusSoundOps.readHeader(f)
+                            val magic = soundMagic(header)
+                            val ext = soundName.substringAfterLast('.', "")
+                                .lowercase()
+                            SoundFileCheck(
+                                exists = true,
+                                sizeBytes = f.length(),
+                                durationMs = SoundOps.probeDurationMs(f),
+                                magicOk = (ext == "opus" &&
+                                    magic == SoundMagic.OGG_OPUS) ||
+                                    (ext == "m4a" &&
+                                        magic == SoundMagic.MP4_FTYP),
+                                channels = if (ext == "opus") {
+                                    opusHeadChannels(header)
+                                } else {
+                                    0
+                                },
+                            )
+                        }
+                    }
+                    validatePackSounds(soundSnapshot, checks)
+                }
+                if (soundError != null) {
+                    blocked(soundError)
+                    return@launch
+                }
                 DebugLog.log(
                     context, "wa",
-                    "tambah gagal intent target=$targetPackage " +
+                    "tambah dimulai target=$targetPackage " +
+                        "ukuran=[${fileSizes.joinToString(",")}] batas=$limit " +
+                        "suara=[${soundLogSummary()}] " +
+                        "tray=$traySize animasi=${pack.animated} " +
+                        "versi=${pack.imageDataVersion}",
+                )
+                try {
+                    addToWa.launch(WaHelper.addPackIntent(pack, targetPackage))
+                    handedOffToWa = true
+                } catch (e: Exception) {
+                    addingToWa = false
+                    DebugLog.log(
+                        context, "wa",
+                        "tambah gagal intent target=$targetPackage " +
+                            "exception=${e.javaClass.simpleName}",
+                    )
+                    toast("WhatsApp tidak ditemukan di HP ini.")
+                }
+            } catch (e: CancellationException) {
+                addingToWa = false
+                throw e
+            } catch (e: Exception) {
+                addingToWa = false
+                DebugLog.log(
+                    context, "wa",
+                    "tambah gagal target=$targetPackage " +
                         "exception=${e.javaClass.simpleName}",
                 )
-                toast("WhatsApp tidak ditemukan di HP ini.")
+                toast(
+                    "Tambah ke WhatsApp gagal: " +
+                        "${e.message ?: "penyimpanan bermasalah"}. " +
+                        "Detailnya di Log debug (Tentang).",
+                )
+            } finally {
+                // Dialog duplikat menunggu keputusan dan layar WA
+                // yang sudah terbuka tetap memegang guard; jalur
+                // keluar lain membukanya di sini.
+                if (!handedOffToWa && waDuplicate == null) {
+                    addingToWa = false
+                }
             }
         }
+
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -2146,14 +2294,20 @@ private fun PackDetailScreen(
             horizontalArrangement = Arrangement.spacedBy(Tok.GapS),
         ) {
             PrimaryButton(
-                text = "Tambah ke WhatsApp",
+                text = if (addingToWa) {
+                    "Menyiapkan..."
+                } else {
+                    "Tambah ke WhatsApp"
+                },
                 onClick = { startAdd(WaHelper.PKG_WA) },
                 modifier = Modifier.weight(1f),
+                enabled = !addingToWa,
             )
             if (WaHelper.isInstalled(context, WaHelper.PKG_W4B)) {
                 NeutralButton(
-                    text = "Business",
+                    text = if (addingToWa) "Menyiapkan..." else "Business",
                     onClick = { startAdd(WaHelper.PKG_W4B) },
+                    enabled = !addingToWa,
                 )
             }
         }
@@ -2950,7 +3104,10 @@ private fun PackDetailScreen(
 
     waDuplicate?.let { (targetPackage, summary) ->
         AlertDialog(
-            onDismissRequest = { waDuplicate = null },
+            onDismissRequest = {
+                waDuplicate = null
+                addingToWa = false
+            },
             shape = RoundedCornerShape(Tok.Radius),
             title = {
                 Text(
@@ -2983,45 +3140,65 @@ private fun PackDetailScreen(
                         onClick = {
                             waDuplicate = null
                             scope.launch {
-                                val removedItems = withContext(Dispatchers.IO) {
-                                    val repairSnapshot =
-                                        pack.stickers.toList()
-                                    val hashes = resolveStickerHashes(
-                                        pack.id, repairSnapshot, store,
-                                    )
-                                    applyStickerHashes(pack, hashes)
-                                    duplicateRepairRemoveIndices(
-                                        repairSnapshot, hashes,
-                                    ).mapNotNull { idx ->
-                                        repairSnapshot.getOrNull(idx)
-                                    }
-                                }
-                                val removedIds =
-                                    removedItems.map { item -> item.id }.toSet()
-                                pack.stickers.removeAll { item ->
-                                    item.id in removedIds
-                                }
-                                // Metadata tersimpan (onChanged) sebelum
-                                // file dibuang.
-                                onChanged()
-                                withContext(Dispatchers.IO) {
-                                    removedItems.forEach { item ->
-                                        store.stickerFile(
-                                            pack.id, item.fileName,
-                                        ).delete()
-                                        item.soundFileName?.let {
-                                            store.stickerFile(pack.id, it)
-                                                .delete()
+                                try {
+                                    val removedItems = withContext(Dispatchers.IO) {
+                                        val repairSnapshot =
+                                            pack.stickers.toList()
+                                        val hashes = resolveStickerHashes(
+                                            pack.id, repairSnapshot, store,
+                                        )
+                                        applyStickerHashes(pack, hashes)
+                                        duplicateRepairRemoveIndices(
+                                            repairSnapshot, hashes,
+                                        ).mapNotNull { idx ->
+                                            repairSnapshot.getOrNull(idx)
                                         }
                                     }
+                                    val removedIds =
+                                        removedItems.map { item -> item.id }.toSet()
+                                    pack.stickers.removeAll { item ->
+                                        item.id in removedIds
+                                    }
+                                    // Metadata tersimpan (onChanged) sebelum
+                                    // file dibuang.
+                                    onChanged()
+                                    withContext(Dispatchers.IO) {
+                                        removedItems.forEach { item ->
+                                            store.stickerFile(
+                                                pack.id, item.fileName,
+                                            ).delete()
+                                            item.soundFileName?.let {
+                                                store.stickerFile(pack.id, it)
+                                                    .delete()
+                                            }
+                                        }
+                                    }
+                                    val removed = removedItems.size
+                                    toast(
+                                        "Duplikat diperbaiki: $removed stiker " +
+                                            "dibuang, yang bersuara/terbaru " +
+                                            "dipertahankan.",
+                                    )
+                                    startAdd(
+                                        targetPackage,
+                                        continuation = true,
+                                    )
+                                } catch (e: CancellationException) {
+                                    addingToWa = false
+                                    throw e
+                                } catch (e: Exception) {
+                                    addingToWa = false
+                                    DebugLog.log(
+                                        context, "wa",
+                                        "perbaiki duplikat gagal " +
+                                            "exception=${e.javaClass.simpleName}",
+                                    )
+                                    toast(
+                                        "Perbaiki duplikat gagal: " +
+                                            "${e.message ?: "penyimpanan bermasalah"}. " +
+                                            "Coba Tambah ke WhatsApp lagi.",
+                                    )
                                 }
-                                val removed = removedItems.size
-                                toast(
-                                    "Duplikat diperbaiki: $removed stiker " +
-                                        "dibuang, yang bersuara/terbaru " +
-                                        "dipertahankan.",
-                                )
-                                startAdd(targetPackage)
                             }
                         },
                     )
@@ -3030,7 +3207,11 @@ private fun PackDetailScreen(
                         modifier = Modifier.fillMaxWidth(),
                         onClick = {
                             waDuplicate = null
-                            startAdd(targetPackage, skipDuplicateCheck = true)
+                            startAdd(
+                                targetPackage,
+                                skipDuplicateCheck = true,
+                                continuation = true,
+                            )
                         },
                     )
                 }
@@ -3040,7 +3221,10 @@ private fun PackDetailScreen(
                 NeutralButton(
                     text = "Batal",
                     height = Tok.ButtonHeightS,
-                    onClick = { waDuplicate = null },
+                    onClick = {
+                        waDuplicate = null
+                        addingToWa = false
+                    },
                 )
             },
             containerColor = Tok.Surface,

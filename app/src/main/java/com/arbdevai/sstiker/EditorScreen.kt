@@ -159,6 +159,11 @@ fun EditorScreen(
     onBack: () -> Unit,
     onSave: (Bitmap) -> Unit,
     toast: (String) -> Unit = {},
+    // Guard dobel simpan dipegang AppRoot (v1.3.9) supaya dibuka
+    // lagi di semua jalur keluar: encode gagal, dialog duplikat
+    // batal, simpan gagal/sukses. Dulu state lokal tidak pernah
+    // dibuka lagi sesudah gagal/batal.
+    saving: Boolean = false,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -172,7 +177,6 @@ fun EditorScreen(
     var selectedId by remember { mutableStateOf<String?>(null) }
     var tick by remember { mutableIntStateOf(0) }
     var tool by remember { mutableStateOf(Tool.GESER) }
-    var saving by remember { mutableStateOf(false) }
 
     // Lapisan kembali (v1.3.8): panel alat terbuka ditutup dulu,
     // lalu pilihan layer dilepas, baru layar mundur ke detail paket.
@@ -180,6 +184,7 @@ fun EditorScreen(
         when {
             tool != Tool.GESER -> tool = Tool.GESER
             selectedId != null -> selectedId = null
+            saving -> toast("Sedang menyimpan, tunggu sebentar.")
             else -> onBack()
         }
     }
@@ -294,7 +299,13 @@ fun EditorScreen(
             AppIconButton(
                 icon = Icons.Filled.ArrowBack,
                 contentDescription = "Kembali",
-                onClick = onBack,
+                onClick = {
+                    if (saving) {
+                        toast("Sedang menyimpan, tunggu sebentar.")
+                    } else {
+                        onBack()
+                    }
+                },
                 tint = Tok.Text,
             )
             Text(
@@ -343,10 +354,8 @@ fun EditorScreen(
                     tint = Tok.Muted, modifier = Modifier.size(Tok.Icon))
             }
             PrimaryButton(
-                text = "Simpan",
-                onClick = {
-                    if (!saving) { saving = true; onSave(renderComposite()) }
-                },
+                text = if (saving) "Menyimpan..." else "Simpan",
+                onClick = { onSave(renderComposite()) },
                 icon = Icons.Filled.Check,
                 enabled = !saving,
                 height = Tok.ButtonHeightS,

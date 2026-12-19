@@ -52,6 +52,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -160,6 +162,20 @@ fun VideoPrepScreen(
     }
     BackHandler {
         if (extracting) cancelFlag.set(true) else onBack()
+    }
+
+    // Pindah aplikasi/kunci layar: pratinjau video+suara jeda dan
+    // tidak lanjut sendiri (v1.3.9). Ekstraksi sudah menjeda di
+    // startExtract().
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
+        if (playing) {
+            playing = false
+            try {
+                videoView?.pause()
+            } catch (e: Exception) {
+                // VideoView sudah dilepas.
+            }
+        }
     }
 
     fun togglePlay() {

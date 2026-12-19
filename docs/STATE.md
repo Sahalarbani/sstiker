@@ -579,3 +579,34 @@
   hapus. BELUM terbukti di HP: kembali dari tiap layar (termasuk
   gestur predictive), hapus + urungkan + hapus beruntun, pulih
   sesudah proses dibuat ulang.
+- 2026-12-19 v1.3.9 BAGIAN 2 AUDIO EXPORT + GUARD DOBEL SUBMIT
+  (audit AUDIT-NAVIGASI-TRIM-INFO bagian 3+6; trim/info BELUM):
+  AnimEditorScreen.save() menyetel playing=false +
+  resumeAfterPause=false sebelum saving/overlay, gagal export tidak
+  menghidupkan audio lagi; LifecycleEventEffect ON_PAUSE menjeda
+  audio+animasi, ON_RESUME melanjutkan hanya bila tadi berputar dan
+  tidak saving (previewShouldResume murni + unit test); tombol
+  play/jeda dan kembali nonaktif/toast selama saving. SoundDialog:
+  ON_PAUSE stopPlayer (stop dibungkus try), Import/Rekam menghentikan
+  pratinjau dulu, Putar/Import/Rekam nonaktif selama
+  converting/recording. VideoPrep ON_PAUSE menjeda pratinjau
+  video+suara (ekstraksi sudah menjeda di startExtract).
+  Guard dobel (submitGuardDecision murni + GuardLogicTest):
+  addingToWa di PackDetail terkunci sejak ketukan pertama Tambah/
+  Business (tombol disabled teks Menyiapkan...), tetap terkunci
+  selagi dialog duplikat menunggu (keputusan = continuation) dan
+  selagi layar WA terbuka; dibuka saat validasi blokir, dialog
+  batal/dismiss, perbaiki duplikat gagal, intent gagal, exception
+  async (try/catch/finally handedOffToWa), dan hasil intent
+  kembali. Simpan editor statis: guard staticSaving di AppRoot
+  (state lokal EditorScreen lama tidak pernah dibuka sesudah
+  gagal/batal), dibuka saat encode gagal, dialog duplikat batal,
+  simpan gagal/sukses, exception cek duplikat; tombol
+  Menyimpan... disabled. Simpan animasi: animSaving kini terkunci
+  sejak cek duplikat termasuk dialog menunggu, batal/exception
+  membukanya. Duplikat paket: guard per id paket, menu
+  Menduplikat... disabled, finally membuka. Semua ketukan dobel
+  yang diabaikan dicatat DebugLog "... dobel diabaikan".
+  BELUM terbukti di HP: export saat audio bunyi (berhenti, gagal
+  tidak lanjut), jeda pindah aplikasi, dobel ketuk Tambah/Business,
+  dobel Simpan statis, dobel Duplikat paket.
